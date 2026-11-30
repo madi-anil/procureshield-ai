@@ -1,33 +1,20 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
 import {
-  FileSpreadsheet,
+  FileText,
+  ShieldCheck,
+  Calendar,
   CheckCircle2,
   XCircle,
   Send,
-  Receipt,
-  Lock,
+  CreditCard,
   Loader2,
   AlertCircle,
-  ShieldAlert,
   X,
 } from "lucide-react";
 import { apiClient } from "../api/apiClient";
-import { AppLayout } from "../components/AppLayout";
 import { useAuth } from "../context/AuthContext";
-import type {
-  PurchaseOrderAuditEntry,
-  PurchaseOrderDetail,
-  PurchaseOrderStatus,
-  PurchaseOrderSummary,
-  SettleOrderResponse,
-} from "../types/orders";
-
-interface OrdersListPayload {
-  orders?: PurchaseOrderSummary[];
-  items?: PurchaseOrderSummary[];
-  content?: PurchaseOrderSummary[];
-}
+import { AppLayout } from "../components/AppLayout";
 
 interface ApiErrorPayload {
   message?: string;
@@ -38,24 +25,40 @@ interface ToastMessage {
   text: string;
 }
 
-function getOrderId(order: { poId?: number; id?: number }): number {
-  return order.poId ?? order.id ?? 0;
+interface OrderAuditLog {
+  id?: number;
+  actorName: string;
+  previousStatus?: string | null;
+  newStatus: string;
+  comments?: string | null;
+  createdAt?: string;
+  timestamp?: string;
 }
 
-function getStatusBadgeClass(status: PurchaseOrderStatus): string {
-  switch (status) {
-    case "COMPLETED":
-      return "bg-emerald-50 text-emerald-700 border-emerald-200";
-    case "APPROVED":
-    case "ISSUED":
-      return "bg-blue-50 text-blue-700 border-blue-200";
-    case "PENDING_APPROVAL":
-      return "bg-amber-50 text-amber-800 border-amber-200";
-    case "REJECTED":
-      return "bg-red-50 text-red-700 border-red-200";
-    default:
-      return "bg-slate-100 text-slate-700 border-slate-200";
-  }
+interface OrderLineItem {
+  productId: number;
+  productName: string;
+  seatQuantity: number;
+  unitPrice: number;
+  subtotal: number;
+}
+
+interface OrderRecord {
+  poId: number;
+  poNumber: string;
+  status: "PENDING_APPROVAL" | "APPROVED" | "REJECTED" | "ISSUED" | "COMPLETED";
+  totalAmount: number;
+  highestAiRiskScore?: number | null;
+  requiresEscalation?: boolean;
+  requesterName: string;
+  departmentName: string;
+  justification?: string | null;
+  contractEndDate?: string | null;
+  auditorRecommendation?: string | null;
+  auditorNotes?: string | null;
+  items?: OrderLineItem[];
+  auditLogs?: OrderAuditLog[];
+  createdAt?: string;
 }
 
 function extractApiMessage(err: unknown, fallback: string): string {
@@ -65,178 +68,295 @@ function extractApiMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
+function getStatusBadgeStyle(status: OrderRecord["status"]): string {
+  switch (status) {
+    case "COMPLETED":
+      return "bg-emerald-50 text-emerald-700 border-emerald-200";
+    case "ISSUED":
+      return "bg-blue-50 text-blue-700 border-blue-200";
+    case "APPROVED":
+      return "bg-indigo-50 text-indigo-700 border-indigo-200";
+    case "REJECTED":
+      return "bg-red-50 text-red-700 border-red-200";
+    default:
+      return "bg-amber-50 text-amber-800 border-amber-200";
+  }
+}
+
 export function OrdersPage() {
   const { user } = useAuth();
-  const [orders, setOrders] = useState<PurchaseOrderSummary[]>([]);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [detail, setDetail] = useState<PurchaseOrderDetail | null>(null);
-  const [loadingList, setLoadingList] = useState<boolean>(true);
-  const [loadingDetail, setLoadingDetail] = useState<boolean>(false);
+  const role = user?.role;
+
+  const isDeptHead = role === "ROLE_DEPARTMENT_HEAD";
+  const isAuditor = role === "ROLE_AUDITOR";
+  const isAdmin = role === "ROLE_PROCUREMENT_ADMIN";
+
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [busyPoId, setBusyPoId] = useState<number | null>(null);
 
-  const [comments, setComments] = useState<string>("");
-  const [riskAcknowledged, setRiskAcknowledged] = useState<boolean>(false);
-  const [actionBusy, setActionBusy] = useState<boolean>(false);
+  // Per-PO draft states for Dept Head, Auditor, and Admin workflow controls
+  const [deptJustificationDrafts, setDeptJustificationDrafts] = useState<Record<number, string>>({});
+  const [deptEndDateDrafts, setDeptEndDateDrafts] = useState<Record<number, string>>({});
+  const [statusCommentsDrafts, setStatusCommentsDrafts] = useState<Record<number, string>>({});
 
-  async function loadOrderDetail(poId: number) {
-    setLoadingDetail(true);
-    try {
-      const res = await apiClient.get<PurchaseOrderDetail>(`/orders/${poId}`);
-      setDetail(res.data);
-      setRiskAcknowledged(false);
-    } catch (err) {
-      setToast({
-        type: "error",
-        text: extractApiMessage(err, "Could not load purchase order details."),
-      });
-    } finally {
-      setLoadingDetail(false);
-    }
-  }
+  const [auditRecDrafts, setAuditRecDrafts] = useState<
+    Record<number, "RECOMMEND_APPROVE" | "RECOMMEND_REJECT">
+  >({});
+  const [auditNotesDrafts, setAuditNotesDrafts] = useState<Record<number, string>>({});
 
-  async function loadOrders(preferredId?: number | null) {
-    setLoadingList(true);
+  const [adminEndDateDrafts, setAdminEndDateDrafts] = useState<Record<number, string>>({});
+
+  // Detail modal state
+  const [selectedOrder, setSelectedOrder] = useState<OrderRecord | null>(null);
+
+  const loadOrders = useCallback(async () => {
+    setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.get<OrdersListPayload | PurchaseOrderSummary[]>("/orders");
-      const list = Array.isArray(res.data)
-        ? res.data
-        : (res.data.orders ?? res.data.items ?? res.data.content ?? []);
+      const res = await apiClient.get<OrderRecord[] | { content?: OrderRecord[] }>("/orders");
+      const list = Array.isArray(res.data) ? res.data : res.data.content ?? [];
       setOrders(list);
 
-      const targetId =
-        preferredId !== undefined && preferredId !== null
-          ? preferredId
-          : selectedId ?? (list.length > 0 ? getOrderId(list[0]) : null);
-
-      if (targetId) {
-        setSelectedId(targetId);
-        await loadOrderDetail(targetId);
-      } else {
-        setDetail(null);
-      }
+      setDeptJustificationDrafts((prev) => {
+        const next = { ...prev };
+        list.forEach((po) => {
+          if (next[po.poId] === undefined) next[po.poId] = po.justification ?? "";
+        });
+        return next;
+      });
+      setDeptEndDateDrafts((prev) => {
+        const next = { ...prev };
+        list.forEach((po) => {
+          if (next[po.poId] === undefined) next[po.poId] = po.contractEndDate ?? "";
+        });
+        return next;
+      });
+      setAdminEndDateDrafts((prev) => {
+        const next = { ...prev };
+        list.forEach((po) => {
+          if (next[po.poId] === undefined) next[po.poId] = po.contractEndDate ?? "";
+        });
+        return next;
+      });
+      setAuditRecDrafts((prev) => {
+        const next = { ...prev };
+        list.forEach((po) => {
+          if (next[po.poId] === undefined) {
+            next[po.poId] =
+              po.auditorRecommendation === "RECOMMEND_REJECT"
+                ? "RECOMMEND_REJECT"
+                : "RECOMMEND_APPROVE";
+          }
+        });
+        return next;
+      });
+      setAuditNotesDrafts((prev) => {
+        const next = { ...prev };
+        list.forEach((po) => {
+          if (next[po.poId] === undefined) next[po.poId] = po.auditorNotes ?? "";
+        });
+        return next;
+      });
     } catch (err) {
       setError(extractApiMessage(err, "Could not load purchase orders."));
     } finally {
-      setLoadingList(false);
+      setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     void loadOrders();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadOrders]);
 
-  async function handleSelectOrder(poId: number) {
-    setSelectedId(poId);
-    setComments("");
-    await loadOrderDetail(poId);
+  async function refreshSingleOrder(poId: number) {
+    try {
+      const detailRes = await apiClient.get<OrderRecord>(`/orders/${poId}`);
+      setOrders((prev) => prev.map((o) => (o.poId === poId ? detailRes.data : o)));
+      if (selectedOrder?.poId === poId) {
+        setSelectedOrder(detailRes.data);
+      }
+    } catch {
+      await loadOrders();
+    }
   }
 
-  const activeOrder = detail ?? orders.find((o) => getOrderId(o) === selectedId) ?? null;
-  const activeOrderId = activeOrder ? getOrderId(activeOrder) : 0;
+  async function handleSaveDeptTerms(po: OrderRecord) {
+    setBusyPoId(po.poId);
+    setToast(null);
+    try {
+      const payload: { justification?: string; contractEndDate?: string } = {};
+      const just = deptJustificationDrafts[po.poId]?.trim();
+      const endDate = deptEndDateDrafts[po.poId]?.trim();
+      if (just) payload.justification = just;
+      if (endDate) payload.contractEndDate = endDate;
 
-  const role = user?.role ?? "";
-  const isDeptHead = role === "ROLE_DEPARTMENT_HEAD";
-  const isProcurementAdmin = role === "ROLE_PROCUREMENT_ADMIN";
-
-  const isRequester =
-    Boolean(user?.email && activeOrder?.requesterName && user.email.toLowerCase().startsWith(activeOrder.requesterName.toLowerCase().split(" ")[0]?.toLowerCase() ?? "")) ||
-    false;
-
-  const hasHighRisk =
-    typeof activeOrder?.highestAiRiskScore === "number" &&
-    activeOrder.highestAiRiskScore < 60;
-
-  const requiresEscalation = Boolean(activeOrder?.requiresEscalation);
-
-  const canApprove =
-    activeOrder?.status === "PENDING_APPROVAL" &&
-    !isRequester &&
-    ((isDeptHead && !requiresEscalation) || isProcurementAdmin) &&
-    (!hasHighRisk || riskAcknowledged);
-
-  const canReject =
-    activeOrder?.status === "PENDING_APPROVAL" &&
-    (isRequester || isDeptHead || isProcurementAdmin);
-
-  const canIssue =
-    activeOrder?.status === "APPROVED" &&
-    !isRequester &&
-    isProcurementAdmin;
-
-  const canSettle =
-    activeOrder?.status === "ISSUED" &&
-    !isRequester &&
-    isProcurementAdmin;
-
-  async function handleStatusTransition(newStatus: "APPROVED" | "REJECTED" | "ISSUED") {
-    if (!activeOrderId) return;
-
-    const trimmedComments = comments.trim();
-    if (newStatus === "REJECTED" && !trimmedComments) {
+      await apiClient.patch(`/orders/${po.poId}/contract-terms`, payload);
+      await refreshSingleOrder(po.poId);
+      setToast({
+        type: "success",
+        text: `Updated requisition terms for ${po.poNumber}.`,
+      });
+    } catch (err) {
       setToast({
         type: "error",
-        text: "Comments are required when rejecting or withdrawing a purchase order.",
+        text: extractApiMessage(err, "Failed to update contract terms."),
+      });
+    } finally {
+      setBusyPoId(null);
+    }
+  }
+
+  async function handleStatusTransition(
+    po: OrderRecord,
+    newStatus: "APPROVED" | "REJECTED" | "ISSUED"
+  ) {
+    setBusyPoId(po.poId);
+    setToast(null);
+    try {
+      // If Department Head is approving a PENDING_APPROVAL order and edited terms, save terms first
+      if (isDeptHead && newStatus === "APPROVED" && po.status === "PENDING_APPROVAL") {
+        const payload: { justification?: string; contractEndDate?: string } = {};
+        const just = deptJustificationDrafts[po.poId]?.trim();
+        const endDate = deptEndDateDrafts[po.poId]?.trim();
+        if (just && just !== (po.justification ?? "")) payload.justification = just;
+        if (endDate && endDate !== (po.contractEndDate ?? "")) payload.contractEndDate = endDate;
+        if (Object.keys(payload).length > 0) {
+          await apiClient.patch(`/orders/${po.poId}/contract-terms`, payload);
+        }
+      }
+
+      const comments = statusCommentsDrafts[po.poId]?.trim() || undefined;
+      await apiClient.patch(`/orders/${po.poId}/status`, {
+        newStatus,
+        comments,
+      });
+      await refreshSingleOrder(po.poId);
+      setToast({
+        type: "success",
+        text: `${po.poNumber} transitioned to ${newStatus}.`,
+      });
+    } catch (err) {
+      setToast({
+        type: "error",
+        text: extractApiMessage(err, `Could not transition ${po.poNumber} to ${newStatus}.`),
+      });
+    } finally {
+      setBusyPoId(null);
+    }
+  }
+
+  async function handleSubmitAuditReview(po: OrderRecord) {
+    const notes = (auditNotesDrafts[po.poId] ?? "").trim();
+    if (!notes) {
+      setToast({
+        type: "error",
+        text: "Please enter legal/compliance review notes before submitting.",
       });
       return;
     }
 
-    setActionBusy(true);
+    setBusyPoId(po.poId);
     setToast(null);
     try {
-      await apiClient.patch(`/orders/${activeOrderId}/status`, {
-        newStatus,
-        comments: trimmedComments || undefined,
+      const recommendation = auditRecDrafts[po.poId] ?? "RECOMMEND_APPROVE";
+      await apiClient.patch(`/orders/${po.poId}/audit-review`, {
+        recommendation,
+        notes,
       });
-      setComments("");
-      await loadOrders(activeOrderId);
+      await refreshSingleOrder(po.poId);
       setToast({
         type: "success",
-        text: `Purchase order ${activeOrder?.poNumber ?? ""} moved to ${newStatus}.`,
+        text: `Saved ${recommendation} on ${po.poNumber}.`,
       });
     } catch (err) {
       setToast({
         type: "error",
-        text: extractApiMessage(err, `Failed to transition order to ${newStatus}.`),
+        text: extractApiMessage(err, "Failed to submit auditor recommendation."),
       });
     } finally {
-      setActionBusy(false);
+      setBusyPoId(null);
     }
   }
 
-  async function handleSettleInvoice() {
-    if (!activeOrderId) return;
-    setActionBusy(true);
+  async function handleSaveAdminContractEndDate(po: OrderRecord) {
+    const endDate = (adminEndDateDrafts[po.poId] ?? "").trim();
+    if (!endDate) {
+      setToast({
+        type: "error",
+        text: "Please enter a valid future contract end date.",
+      });
+      return;
+    }
+
+    setBusyPoId(po.poId);
     setToast(null);
     try {
-      const res = await apiClient.post<SettleOrderResponse>(`/payments/settle/${activeOrderId}`);
-      await loadOrders(activeOrderId);
+      await apiClient.patch(`/orders/${po.poId}/contract-terms`, {
+        contractEndDate: endDate,
+      });
+      await refreshSingleOrder(po.poId);
       setToast({
         type: "success",
-        text: `Settled ${activeOrder?.poNumber ?? ""} (Ref: ${res.data.transactionRef}).`,
+        text: `Updated contract end date for ${po.poNumber} to ${endDate}.`,
       });
     } catch (err) {
       setToast({
         type: "error",
-        text: extractApiMessage(err, "Failed to settle purchase order against budget."),
+        text: extractApiMessage(err, "Failed to update contract end date."),
       });
     } finally {
-      setActionBusy(false);
+      setBusyPoId(null);
     }
   }
 
-  const auditLogs: PurchaseOrderAuditEntry[] = detail?.auditLogs ?? [];
+  async function handleSettleInvoice(po: OrderRecord) {
+    setBusyPoId(po.poId);
+    setToast(null);
+    try {
+      await apiClient.post(`/payments/settle/${po.poId}`);
+      await refreshSingleOrder(po.poId);
+      setToast({
+        type: "success",
+        text: `Settled invoice for ${po.poNumber} (COMPLETED).`,
+      });
+    } catch (err) {
+      setToast({
+        type: "error",
+        text: extractApiMessage(err, `Failed to settle invoice for ${po.poNumber}.`),
+      });
+    } finally {
+      setBusyPoId(null);
+    }
+  }
+
+  async function handleOpenDetail(po: OrderRecord) {
+    setSelectedOrder(po);
+    try {
+      const res = await apiClient.get<OrderRecord>(`/orders/${po.poId}`);
+      setSelectedOrder(res.data);
+    } catch {
+      // Keep summary data if detail call is unavailable
+    }
+  }
 
   return (
     <AppLayout>
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Purchase Orders & Settlement</h1>
-          <p className="text-sm text-slate-500">
-            Track requisition approvals, inspect immutable audit trails, and settle issued vendor invoices.
-          </p>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900">Purchase Orders &amp; Settlement</h1>
+            <p className="text-sm text-slate-500">
+              Review justifications, contract dates, legal audit recommendations, and PO lifecycle steps.
+            </p>
+          </div>
+          {role && (
+            <span className="inline-flex items-center self-start sm:self-auto text-xs font-semibold px-3 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+              {role}
+            </span>
+          )}
         </div>
 
         {toast && (
@@ -267,14 +387,14 @@ export function OrdersPage() {
           </div>
         )}
 
-        {loadingList && (
+        {loading && (
           <div className="bg-white rounded-xl border border-slate-200 p-10 flex items-center justify-center gap-2 text-slate-600">
             <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
             <span>Loading purchase orders...</span>
           </div>
         )}
 
-        {!loadingList && error && (
+        {!loading && error && (
           <div
             role="alert"
             className="rounded-xl border border-red-200 bg-red-50 p-4 flex items-center gap-2.5 text-sm text-red-700"
@@ -284,278 +404,431 @@ export function OrdersPage() {
           </div>
         )}
 
-        {!loadingList && !error && orders.length === 0 && (
-          <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-2">
-            <FileSpreadsheet className="h-8 w-8 text-slate-400 mx-auto" />
-            <p className="text-sm font-medium text-slate-700">No purchase orders yet</p>
-            <p className="text-xs text-slate-500">
-              Submit a requisition from the Requisition Cart to create a Purchase Order for approval.
-            </p>
+        {!loading && !error && orders.length === 0 && (
+          <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-sm text-slate-500">
+            No purchase orders found for your current role scope.
           </div>
         )}
 
-        {!loadingList && !error && orders.length > 0 && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Orders List */}
-            <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
-              {orders.map((order) => {
-                const id = getOrderId(order);
-                const isSelected = id === activeOrderId;
+        {!loading && !error && orders.length > 0 && (
+          <div className="space-y-4">
+            {orders.map((po) => {
+              const isBusy = busyPoId === po.poId;
+              const isClosed = po.status === "REJECTED" || po.status === "COMPLETED";
+              const canAdminEditDate =
+                isAdmin && (po.status === "PENDING_APPROVAL" || po.status === "APPROVED");
 
-                return (
-                  <button
-                    key={id || order.poNumber}
-                    type="button"
-                    onClick={() => void handleSelectOrder(id)}
-                    className={`w-full text-left p-4 transition-colors cursor-pointer ${
-                      isSelected ? "bg-blue-50/70" : "hover:bg-slate-50"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-sm text-slate-900">
-                        {order.poNumber}
-                      </span>
-                      <span
-                        className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${getStatusBadgeClass(
-                          order.status
-                        )}`}
-                      >
-                        {order.status}
-                      </span>
-                    </div>
-                    <div className="mt-1 flex items-center justify-between text-xs text-slate-500">
-                      <span>{order.departmentName ?? "Department"}</span>
-                      <span className="font-semibold text-slate-800">
-                        ${Number(order.totalAmount ?? 0).toLocaleString()}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Selected Order Detail, Actions & Audit Trail */}
-            <div className="lg:col-span-7 space-y-5">
-              {loadingDetail ? (
-                <div className="bg-white rounded-xl border border-slate-200 p-10 flex items-center justify-center gap-2 text-slate-600">
-                  <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
-                  <span>Loading order details...</span>
-                </div>
-              ) : activeOrder ? (
-                <>
-                  <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
-                      <div>
-                        <div className="flex items-center gap-2.5">
-                          <h2 className="text-lg font-bold text-slate-900">
-                            {activeOrder.poNumber}
-                          </h2>
-                          <span
-                            className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${getStatusBadgeClass(
-                              activeOrder.status
-                            )}`}
-                          >
-                            {activeOrder.status}
+              return (
+                <div
+                  key={po.poId}
+                  className="bg-white rounded-xl border border-slate-200 p-5 space-y-4 shadow-2xs"
+                >
+                  {/* Header */}
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2.5">
+                        <h2 className="text-base font-bold text-slate-900">{po.poNumber}</h2>
+                        <span
+                          className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${getStatusBadgeStyle(
+                            po.status
+                          )}`}
+                        >
+                          {po.status}
+                        </span>
+                        {po.requiresEscalation && (
+                          <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200">
+                            Escalation Required
                           </span>
-                        </div>
-                        <p className="text-xs text-slate-500 mt-1">
-                          {activeOrder.requesterName ? `Requested by ${activeOrder.requesterName} · ` : ""}
-                          {activeOrder.departmentName ?? ""}
-                        </p>
+                        )}
                       </div>
-
-                      <div className="text-right">
-                        <p className="text-xs text-slate-500">Total Amount</p>
-                        <p className="text-lg font-bold text-slate-900">
-                          ${Number(activeOrder.totalAmount ?? 0).toLocaleString()}
-                        </p>
-                      </div>
+                      <p className="text-xs text-slate-500 mt-1">
+                        Requester: <span className="font-medium text-slate-700">{po.requesterName}</span> ·
+                        Department: <span className="font-medium text-slate-700">{po.departmentName}</span>
+                      </p>
                     </div>
 
-                    {requiresEscalation && (
-                      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                        Escalation threshold exceeded: approval requires a{" "}
-                        <span className="font-semibold">ROLE_PROCUREMENT_ADMIN</span>.
-                      </div>
-                    )}
-
-                    {hasHighRisk && (
-                      <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 flex items-start gap-2.5 text-xs text-rose-800">
-                        <ShieldAlert className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
-                        <div className="space-y-2">
-                          <p className="font-semibold">
-                            High AI Risk Score Detected ({activeOrder.highestAiRiskScore}/100 &lt; 60).
+                    <div className="flex items-center gap-3">
+                      <div className="text-right">
+                        <p className="text-base font-bold text-slate-900">
+                          ${Number(po.totalAmount ?? 0).toLocaleString()}
+                        </p>
+                        {po.highestAiRiskScore !== null && po.highestAiRiskScore !== undefined && (
+                          <p className="text-xs text-slate-500">
+                            Peak Risk Score: {po.highestAiRiskScore}
                           </p>
-                          {activeOrder.status === "PENDING_APPROVAL" && (
-                            <label className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={riskAcknowledged}
-                                onChange={(e) => setRiskAcknowledged(e.target.checked)}
-                                className="rounded border-rose-300"
-                              />
-                              <span>I acknowledge the high SLA risk on this requisition.</span>
-                            </label>
-                          )}
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenDetail(po)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium px-3 py-2 cursor-pointer"
+                      >
+                        <FileText className="h-3.5 w-3.5 text-blue-600" />
+                        <span>Details &amp; Audit Log</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Justification, Contract End Date & Auditor Recommendation */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-50 rounded-lg p-3.5 border border-slate-200 text-xs">
+                    <div className="space-y-1">
+                      <p className="font-semibold text-slate-700">Business Justification</p>
+                      <p className="text-slate-600">
+                        {po.justification || "No justification recorded."}
+                      </p>
+                      <p className="text-slate-500 pt-1 inline-flex items-center gap-1">
+                        <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                        <span>Contract End Date:</span>
+                        <strong className="text-slate-800">
+                          {po.contractEndDate || "Not specified"}
+                        </strong>
+                      </p>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1.5">
+                        <ShieldCheck className="h-3.5 w-3.5 text-indigo-600" />
+                        <p className="font-semibold text-slate-700">Auditor Legal Recommendation</p>
+                      </div>
+                      {po.auditorRecommendation ? (
+                        <>
+                          <span
+                            className={`inline-block font-semibold px-2 py-0.5 rounded border ${
+                              po.auditorRecommendation === "RECOMMEND_APPROVE"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : "bg-red-50 text-red-700 border-red-200"
+                            }`}
+                          >
+                            {po.auditorRecommendation}
+                          </span>
+                          <p className="text-slate-600">
+                            {po.auditorNotes || "No additional auditor notes."}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-slate-500">Awaiting auditor review.</p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* ROLE_DEPARTMENT_HEAD Controls on PENDING_APPROVAL */}
+                  {isDeptHead && po.status === "PENDING_APPROVAL" && (
+                    <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3.5 space-y-3 text-xs">
+                      <p className="font-semibold text-indigo-950">
+                        Department Head Review &amp; Approval
+                      </p>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                        <div className="md:col-span-2">
+                          <label className="block text-slate-600 mb-1">Justification</label>
+                          <input
+                            type="text"
+                            value={deptJustificationDrafts[po.poId] ?? ""}
+                            onChange={(e) =>
+                              setDeptJustificationDrafts((prev) => ({
+                                ...prev,
+                                [po.poId]: e.target.value,
+                              }))
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-600 mb-1">Contract End Date</label>
+                          <input
+                            type="date"
+                            value={deptEndDateDrafts[po.poId] ?? ""}
+                            onChange={(e) =>
+                              setDeptEndDateDrafts((prev) => ({
+                                ...prev,
+                                [po.poId]: e.target.value,
+                              }))
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          />
                         </div>
                       </div>
-                    )}
 
-                    {activeOrder.justification && (
-                      <div className="text-xs text-slate-600 bg-slate-50 rounded-lg p-3">
-                        <span className="font-semibold text-slate-800">Justification: </span>
-                        {activeOrder.justification}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          placeholder="Approval/rejection remarks (required to reject)..."
+                          value={statusCommentsDrafts[po.poId] ?? ""}
+                          onChange={(e) =>
+                            setStatusCommentsDrafts((prev) => ({
+                              ...prev,
+                              [po.poId]: e.target.value,
+                            }))
+                          }
+                          className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleSaveDeptTerms(po)}
+                          className="rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-medium px-3 py-1.5 cursor-pointer"
+                        >
+                          Save Terms
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleStatusTransition(po, "APPROVED")}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-3 py-1.5 cursor-pointer"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>Approve</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleStatusTransition(po, "REJECTED")}
+                          className="inline-flex items-center gap-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium px-3 py-1.5 cursor-pointer"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          <span>Reject</span>
+                        </button>
                       </div>
-                    )}
+                    </div>
+                  )}
 
-                    {detail?.items && detail.items.length > 0 && (
-                      <div className="border border-slate-200 rounded-lg overflow-hidden">
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
-                            <tr>
-                              <th className="py-2 px-3">Product</th>
-                              <th className="py-2 px-3">Seats</th>
-                              <th className="py-2 px-3">Unit Price</th>
-                              <th className="py-2 px-3 text-right">Subtotal</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {detail.items.map((line, i) => (
-                              <tr key={`${line.productId}-${i}`}>
-                                <td className="py-2 px-3 font-medium text-slate-900">
-                                  {line.productName}
-                                </td>
-                                <td className="py-2 px-3 text-slate-600">{line.seatQuantity}</td>
-                                <td className="py-2 px-3 text-slate-600">
-                                  ${Number(line.unitPrice ?? 0).toLocaleString()}
-                                </td>
-                                <td className="py-2 px-3 text-right font-semibold text-slate-900">
-                                  ${Number(line.subtotal ?? 0).toLocaleString()}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                  {/* ROLE_AUDITOR Audit & Legal Review Panel */}
+                  {isAuditor && !isClosed && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3.5 space-y-2.5 text-xs">
+                      <p className="font-semibold text-amber-950">Audit &amp; Legal Review</p>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <select
+                          value={auditRecDrafts[po.poId] ?? "RECOMMEND_APPROVE"}
+                          onChange={(e) =>
+                            setAuditRecDrafts((prev) => ({
+                              ...prev,
+                              [po.poId]: e.target.value as
+                                | "RECOMMEND_APPROVE"
+                                | "RECOMMEND_REJECT",
+                            }))
+                          }
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium"
+                        >
+                          <option value="RECOMMEND_APPROVE">RECOMMEND_APPROVE</option>
+                          <option value="RECOMMEND_REJECT">RECOMMEND_REJECT</option>
+                        </select>
+                        <input
+                          type="text"
+                          placeholder="Enter legal / compliance review notes..."
+                          value={auditNotesDrafts[po.poId] ?? ""}
+                          onChange={(e) =>
+                            setAuditNotesDrafts((prev) => ({
+                              ...prev,
+                              [po.poId]: e.target.value,
+                            }))
+                          }
+                          className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleSubmitAuditReview(po)}
+                          className="inline-flex items-center justify-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-3.5 py-1.5 cursor-pointer"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                          )}
+                          <span>Submit Audit Review</span>
+                        </button>
                       </div>
-                    )}
+                    </div>
+                  )}
 
-                    {/* Workflow Action Controls */}
-                    {(activeOrder.status === "PENDING_APPROVAL" ||
-                      activeOrder.status === "APPROVED" ||
-                      activeOrder.status === "ISSUED") && (
-                      <div className="pt-2 space-y-3 border-t border-slate-100">
-                        {activeOrder.status === "PENDING_APPROVAL" && (
-                          <div>
-                            <label
-                              htmlFor="order-action-comments"
-                              className="block text-xs font-semibold text-slate-600 mb-1"
+                  {/* ROLE_PROCUREMENT_ADMIN Contract Terms, Approval, Issue & Settlement */}
+                  {isAdmin && !isClosed && (
+                    <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3.5 space-y-3 text-xs">
+                      <p className="font-semibold text-blue-950">
+                        Procurement Admin Lifecycle &amp; Contract Controls
+                      </p>
+
+                      {canAdminEditDate && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="text-slate-700 font-medium">
+                            Edit Contract End Date:
+                          </label>
+                          <input
+                            type="date"
+                            value={adminEndDateDrafts[po.poId] ?? ""}
+                            onChange={(e) =>
+                              setAdminEndDateDrafts((prev) => ({
+                                ...prev,
+                                [po.poId]: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleSaveAdminContractEndDate(po)}
+                            className="rounded-lg border border-blue-300 bg-white hover:bg-blue-50 text-blue-700 font-medium px-3 py-1 cursor-pointer"
+                          >
+                            Update End Date
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          placeholder="Action remarks / comments..."
+                          value={statusCommentsDrafts[po.poId] ?? ""}
+                          onChange={(e) =>
+                            setStatusCommentsDrafts((prev) => ({
+                              ...prev,
+                              [po.poId]: e.target.value,
+                            }))
+                          }
+                          className="flex-1 min-w-[180px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+
+                        {po.status === "PENDING_APPROVAL" && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleStatusTransition(po, "APPROVED")}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-3 py-1.5 cursor-pointer"
                             >
-                              Approval / Rejection Comments (required for rejection)
-                            </label>
-                            <input
-                              id="order-action-comments"
-                              type="text"
-                              value={comments}
-                              onChange={(e) => setComments(e.target.value)}
-                              placeholder="Add review notes or reason for rejection..."
-                              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
-                            />
-                          </div>
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              <span>Approve</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleStatusTransition(po, "REJECTED")}
+                              className="inline-flex items-center gap-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium px-3 py-1.5 cursor-pointer"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                              <span>Reject</span>
+                            </button>
+                          </>
                         )}
 
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          {activeOrder.status === "PENDING_APPROVAL" && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={!canApprove || actionBusy}
-                                title={
-                                  requiresEscalation && isDeptHead
-                                    ? "Requires Procurement Admin approval"
-                                    : undefined
-                                }
-                                onClick={() => void handleStatusTransition("APPROVED")}
-                                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold px-3.5 py-2 transition-colors cursor-pointer"
-                              >
-                                <CheckCircle2 className="h-4 w-4" />
-                                <span>Approve</span>
-                              </button>
+                        {po.status === "APPROVED" && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleStatusTransition(po, "ISSUED")}
+                            className="inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium px-3 py-1.5 cursor-pointer"
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                            <span>Issue PO</span>
+                          </button>
+                        )}
 
-                              <button
-                                type="button"
-                                disabled={!canReject || actionBusy}
-                                onClick={() => void handleStatusTransition("REJECTED")}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white hover:bg-red-50 disabled:opacity-40 text-red-700 text-xs font-semibold px-3.5 py-2 transition-colors cursor-pointer"
-                              >
-                                <XCircle className="h-4 w-4" />
-                                <span>{isRequester ? "Withdraw" : "Reject"}</span>
-                              </button>
-                            </>
-                          )}
-
-                          {activeOrder.status === "APPROVED" && (
-                            <button
-                              type="button"
-                              disabled={!canIssue || actionBusy}
-                              onClick={() => void handleStatusTransition("ISSUED")}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold px-3.5 py-2 transition-colors cursor-pointer"
-                            >
-                              <Send className="h-4 w-4" />
-                              <span>Mark as Issued</span>
-                            </button>
-                          )}
-
-                          {activeOrder.status === "ISSUED" && (
-                            <button
-                              type="button"
-                              disabled={!canSettle || actionBusy}
-                              onClick={() => void handleSettleInvoice()}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold px-3.5 py-2 transition-colors cursor-pointer"
-                            >
-                              <Receipt className="h-4 w-4" />
-                              <span>Settle & Deduct Budget</span>
-                            </button>
-                          )}
-                        </div>
+                        {po.status === "ISSUED" && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleSettleInvoice(po)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-medium px-3.5 py-1.5 cursor-pointer"
+                          >
+                            <CreditCard className="h-3.5 w-3.5" />
+                            <span>Settle Invoice</span>
+                          </button>
+                        )}
                       </div>
-                    )}
-                  </div>
-
-                  {/* Immutable Audit Timeline */}
-                  <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
-                    <div className="flex items-center gap-2">
-                      <Lock className="h-4 w-4 text-slate-500" />
-                      <h3 className="text-sm font-bold text-slate-900">
-                        Immutable PO Audit Log
-                      </h3>
                     </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
 
-                    {auditLogs.length === 0 ? (
-                      <p className="text-xs text-slate-500">
-                        No audit entries recorded yet for this order.
-                      </p>
-                    ) : (
-                      <ul className="space-y-3 border-l-2 border-slate-200 ml-2 pl-4">
-                        {auditLogs.map((entry, idx) => (
-                          <li key={entry.id ?? idx} className="text-xs space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-semibold text-slate-900">
-                                {entry.previousStatus ? `${entry.previousStatus} → ` : ""}
-                                {entry.newStatus}
-                              </span>
-                              <span className="text-slate-500">by {entry.actorName}</span>
-                            </div>
-                            {entry.comments && (
-                              <p className="text-slate-600">{entry.comments}</p>
-                            )}
-                            <p className="text-[11px] text-slate-400">{entry.timestamp}</p>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+        {/* Order Detail & Immutable Audit Log Modal */}
+        {selectedOrder && (
+          <div className="fixed inset-0 z-40 bg-slate-900/40 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full p-6 shadow-xl space-y-4 max-h-[85vh] overflow-y-auto">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">
+                    {selectedOrder.poNumber} · {selectedOrder.status}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {selectedOrder.departmentName} · Requested by {selectedOrder.requesterName}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrder(null)}
+                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="text-xs space-y-1 bg-slate-50 p-3 rounded-lg border border-slate-200">
+                <p>
+                  <strong>Justification:</strong> {selectedOrder.justification || "—"}
+                </p>
+                <p>
+                  <strong>Contract End Date:</strong> {selectedOrder.contractEndDate || "—"}
+                </p>
+                <p>
+                  <strong>Auditor Recommendation:</strong>{" "}
+                  {selectedOrder.auditorRecommendation || "None"}{" "}
+                  {selectedOrder.auditorNotes ? `— ${selectedOrder.auditorNotes}` : ""}
+                </p>
+              </div>
+
+              {selectedOrder.items && selectedOrder.items.length > 0 && (
+                <div>
+                  <h4 className="text-xs font-semibold text-slate-800 mb-1.5">Line Items</h4>
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg text-xs">
+                    {selectedOrder.items.map((line, idx) => (
+                      <div key={idx} className="p-2.5 flex justify-between">
+                        <span>
+                          <strong>{line.productName}</strong> ({line.seatQuantity} seats)
+                        </span>
+                        <span className="font-semibold">
+                          ${Number(line.subtotal ?? 0).toLocaleString()}
+                        </span>
+                      </div>
+                    ))}
                   </div>
-                </>
-              ) : null}
+                </div>
+              )}
+
+              <div>
+                <h4 className="text-xs font-semibold text-slate-800 mb-1.5">Audit Trail</h4>
+                <div className="space-y-2 text-xs">
+                  {(selectedOrder.auditLogs ?? []).map((entry, idx) => (
+                    <div
+                      key={entry.id ?? idx}
+                      className="rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+                    >
+                      <div className="flex justify-between font-medium text-slate-800">
+                        <span>
+                          {entry.actorName}: {entry.previousStatus ?? "NEW"} → {entry.newStatus}
+                        </span>
+                        <span className="text-slate-400">
+                          {entry.createdAt || entry.timestamp || ""}
+                        </span>
+                      </div>
+                      {entry.comments && <p className="text-slate-600 mt-1">{entry.comments}</p>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrder(null)}
+                  className="rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium px-4 py-2 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
         )}

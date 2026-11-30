@@ -8,6 +8,7 @@ import {
   ShoppingCart,
   FileSpreadsheet,
   Bell,
+  Shield,
   LogOut,
   Menu,
   X,
@@ -31,6 +32,11 @@ export function AppLayout({ children }: AppLayoutProps) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const visibleNavItems =
+    user?.role === "ROLE_PROCUREMENT_ADMIN"
+      ? [...navItems, { to: "/admin", label: "Admin Console", icon: Shield }]
+      : navItems;
 
   function handleLogout() {
     logout();
@@ -83,7 +89,7 @@ export function AppLayout({ children }: AppLayoutProps) {
       <div className="flex-1 flex">
         <aside className="hidden md:flex md:w-60 md:flex-col bg-white border-r border-slate-200 p-4">
           <nav className="space-y-1">
-            {navItems.map(({ to, label, icon: Icon }) => (
+            {visibleNavItems.map(({ to, label, icon: Icon }) => (
               <NavLink
                 key={to}
                 to={to}
@@ -106,7 +112,7 @@ export function AppLayout({ children }: AppLayoutProps) {
           <div className="md:hidden fixed inset-0 z-30 flex">
             <div className="w-64 bg-white border-r border-slate-200 p-4 shadow-lg">
               <nav className="space-y-1">
-                {navItems.map(({ to, label, icon: Icon }) => (
+                {visibleNavItems.map(({ to, label, icon: Icon }) => (
                   <NavLink
                     key={to}
                     to={to}

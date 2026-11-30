@@ -22,17 +22,18 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
     @Query("""
             SELECT p FROM Product p
             WHERE p.isActive = true
-              AND (:category IS NULL OR LOWER(p.category) = LOWER(:category))
+              AND (:category IS NULL OR LOWER(p.category) = :category)
               AND (:riskLevel IS NULL OR p.aiRiskLevel = :riskLevel)
               AND (:auditStatus IS NULL OR p.auditStatus = :auditStatus)
-              AND (:search IS NULL OR LOWER(p.productName) LIKE LOWER(CONCAT('%', :search, '%'))
-                                  OR LOWER(p.vendorName) LIKE LOWER(CONCAT('%', :search, '%')))
+              AND (:searchPattern IS NULL
+                   OR LOWER(p.productName) LIKE :searchPattern
+                   OR LOWER(p.vendorName) LIKE :searchPattern)
             """)
     Page<Product> searchActiveCatalog(
             @Param("category") String category,
             @Param("riskLevel") RiskLevel riskLevel,
             @Param("auditStatus") AuditStatus auditStatus,
-            @Param("search") String search,
+            @Param("searchPattern") String searchPattern,
             Pageable pageable
     );
 

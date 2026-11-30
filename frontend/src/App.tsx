@@ -7,7 +7,9 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { CatalogPage } from "./pages/CatalogPage";
 import { ShortlistPage } from "./pages/ShortlistPage";
 import { CartPage } from "./pages/CartPage";
+import { OrdersPage } from "./pages/OrdersPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
+import { AdminPage } from "./pages/AdminPage";
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useAuth();
@@ -22,6 +24,20 @@ function PublicOnlyRoute({ children }: { children: ReactNode }) {
   if (isAuthenticated) {
     return <Navigate to="/dashboard" replace />;
   }
+  return <>{children}</>;
+}
+
+function AdminRouteGuard({ children }: { children: ReactNode }) {
+  const { user, isAuthenticated } = useAuth();
+
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (user?.role !== "ROLE_PROCUREMENT_ADMIN") {
+    return <Navigate to="/dashboard" replace />;
+  }
+
   return <>{children}</>;
 }
 
@@ -70,8 +86,6 @@ export function App() {
               </ProtectedRoute>
             }
           />
-          <Route path="/" element={<Navigate to="/dashboard" replace />} />
-          <Route path="*" element={<Navigate to="/login" replace />} />
           <Route
             path="/cart"
             element={
@@ -80,8 +94,15 @@ export function App() {
               </ProtectedRoute>
             }
           />
-        </Routes>
-        <Route
+          <Route
+            path="/orders"
+            element={
+              <ProtectedRoute>
+                <OrdersPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/notifications"
             element={
               <ProtectedRoute>
@@ -89,6 +110,17 @@ export function App() {
               </ProtectedRoute>
             }
           />
+          <Route
+            path="/admin"
+            element={
+              <AdminRouteGuard>
+                <AdminPage />
+              </AdminRouteGuard>
+            }
+          />
+          <Route path="/" element={<Navigate to="/dashboard" replace />} />
+          <Route path="*" element={<Navigate to="/login" replace />} />
+        </Routes>
       </BrowserRouter>
     </AuthProvider>
   );

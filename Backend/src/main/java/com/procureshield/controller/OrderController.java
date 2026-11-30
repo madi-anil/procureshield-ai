@@ -6,6 +6,9 @@ import com.procureshield.dto.OrderDtos.OrderDetailResponseDto;
 import com.procureshield.dto.OrderDtos.OrderStatusResponseDto;
 import com.procureshield.dto.OrderDtos.OrderStatusUpdateDto;
 import com.procureshield.service.order.OrderService;
+import com.procureshield.dto.OrderDtos.AuditorReviewRequestDto;
+import com.procureshield.dto.OrderDtos.ContractTermsUpdateDto;
+import org.springframework.security.access.prepost.PreAuthorize;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -57,5 +60,25 @@ public class OrderController {
             @Valid @RequestBody OrderStatusUpdateDto request
     ) {
         return ResponseEntity.ok(orderService.updateStatus(authentication.getName(), poId, request));
+    }
+
+    @PatchMapping("/{poId}/audit-review")
+    @PreAuthorize("hasRole('AUDITOR')")
+    public ResponseEntity<OrderDetailResponseDto> submitAuditReview(
+            Authentication authentication,
+            @PathVariable Long poId,
+            @Valid @RequestBody AuditorReviewRequestDto request
+    ) {
+        return ResponseEntity.ok(orderService.submitAuditReview(authentication.getName(), poId, request));
+    }
+
+    @PatchMapping("/{poId}/contract-terms")
+    @PreAuthorize("hasAnyRole('DEPARTMENT_HEAD', 'PROCUREMENT_ADMIN')")
+    public ResponseEntity<OrderDetailResponseDto> updateContractTerms(
+            Authentication authentication,
+            @PathVariable Long poId,
+            @Valid @RequestBody ContractTermsUpdateDto request
+    ) {
+        return ResponseEntity.ok(orderService.updateContractTerms(authentication.getName(), poId, request));
     }
 }

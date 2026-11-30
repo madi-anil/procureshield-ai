@@ -1,7 +1,9 @@
 package com.procureshield.service.order;
 
+import com.procureshield.dto.OrderDtos.AuditorReviewRequestDto;
 import com.procureshield.dto.OrderDtos.CheckoutRequestDto;
 import com.procureshield.dto.OrderDtos.CheckoutResponseDto;
+import com.procureshield.dto.OrderDtos.ContractTermsUpdateDto;
 import com.procureshield.dto.OrderDtos.OrderAuditLogDto;
 import com.procureshield.dto.OrderDtos.OrderDetailResponseDto;
 import com.procureshield.dto.OrderDtos.OrderLineItemDto;
@@ -34,7 +36,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.Year;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 
 @Service
@@ -51,6 +55,102 @@ public class OrderService {
 
     @Value("${approval.escalation-threshold:10000.00}")
     private BigDecimal escalationThreshold;
+
+    @Transactional
+    public OrderDetailResponseDto submitAuditReview(
+            String actorEmail,
+            Long poId,
+            AuditorReviewRequestDto request
+    ) {
+        User actor = getUserByEmail(actorEmail);
+        if (actor.getRole() != UserRole.ROLE_AUDITOR) {
+            throw new AccessDeniedException("Only ROLE_AUDITOR can submit PO legal/compliance recommendations.");
+        }
+
+        String normalizedRec = request.recommendation().trim().toUpperCase(Locale.ROOT);
+        if (!List.of("RECOMMEND_APPROVE", "RECOMMEND_REJECT").contains(normalizedRec)) {
+            throw new IllegalArgumentException("Recommendation must be RECOMMEND_APPROVE or RECOMMEND_REJECT.");
+        }
+
+        PurchaseOrder order = findOrderOrThrow(poId);
+
+        if (order.getStatus() == PurchaseOrderStatus.REJECTED || order.getStatus() == PurchaseOrderStatus.COMPLETED) {
+            throw new IllegalArgumentException("Cannot submit audit review on a closed purchase order.");
+        }
+
+        order.setAuditorRecommendation(normalizedRec);
+        order.setAuditorNotes(request.notes().trim());
+
+        PoAuditLog auditLog = PoAuditLog.builder()
+                .purchaseOrder(order)
+                .actor(actor)
+                .previousStatus(order.getStatus())
+                .newStatus(order.getStatus())
+                .comments("[" + normalizedRec + "] " + request.notes().trim())
+                .build();
+        order.addAuditLog(auditLog);
+
+        PurchaseOrder saved = purchaseOrderRepository.save(order);
+        return toDetailDto(saved);
+    }
+
+    @Transactional
+    public OrderDetailResponseDto updateContractTerms(
+            String actorEmail,
+            Long poId,
+            ContractTermsUpdateDto request
+    ) {
+        User actor = getUserByEmail(actorEmail);
+        PurchaseOrder order = findOrderOrThrow(poId);
+
+        UserRole role = actor.getRole();
+        boolean isDeptHead = role == UserRole.ROLE_DEPARTMENT_HEAD;
+        boolean isAdmin = role == UserRole.ROLE_PROCUREMENT_ADMIN;
+
+        if (!isDeptHead && !isAdmin) {
+            throw new AccessDeniedException("Only Department Head or Procurement Admin can update contract terms.");
+        }
+
+        if (isDeptHead) {
+            if (!Objects.equals(actor.getDepartmentId(), order.getDepartment().getId())) {
+                throw new AccessDeniedException("Department Head can only update orders in their own department.");
+            }
+            if (order.getStatus() != PurchaseOrderStatus.PENDING_APPROVAL) {
+                throw new IllegalArgumentException("Department Head can only edit terms while PO is PENDING_APPROVAL.");
+            }
+        }
+
+        if (isAdmin && order.getStatus() != PurchaseOrderStatus.PENDING_APPROVAL
+                && order.getStatus() != PurchaseOrderStatus.APPROVED) {
+            throw new IllegalArgumentException("Contract terms can only be modified before PO is ISSUED.");
+        }
+
+        List<String> changes = new ArrayList<>();
+        if (isDeptHead && request.justification() != null && !request.justification().isBlank()) {
+            order.setJustification(request.justification().trim());
+            changes.add("Updated justification");
+        }
+        if (request.contractEndDate() != null) {
+            order.setContractEndDate(request.contractEndDate());
+            changes.add("Updated contractEndDate to " + request.contractEndDate());
+        }
+
+        if (changes.isEmpty()) {
+            throw new IllegalArgumentException("No valid contract term updates provided.");
+        }
+
+        PoAuditLog auditLog = PoAuditLog.builder()
+                .purchaseOrder(order)
+                .actor(actor)
+                .previousStatus(order.getStatus())
+                .newStatus(order.getStatus())
+                .comments(String.join("; ", changes))
+                .build();
+        order.addAuditLog(auditLog);
+
+        PurchaseOrder saved = purchaseOrderRepository.save(order);
+        return toDetailDto(saved);
+    }
 
     @Transactional
     public CheckoutResponseDto checkout(String userEmail, CheckoutRequestDto request) {
@@ -302,8 +402,9 @@ public class OrderService {
     }
 
     private User getUserByEmail(String email) {
-        return userRepository.findByEmail(email.toLowerCase())
-                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + email));
+        String normalized = email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+        return userRepository.findByEmail(normalized)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + normalized));
     }
 
     private PurchaseOrder findOrderOrThrow(Long poId) {

@@ -83,6 +83,12 @@ public class PurchaseOrder {
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 
+    @Column(name = "auditor_recommendation", length = 32)
+    private String auditorRecommendation;
+
+    @Column(name = "auditor_notes", columnDefinition = "TEXT")
+    private String auditorNotes;
+
     @Builder.Default
     @OneToMany(mappedBy = "purchaseOrder", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<PurchaseOrderItem> items = new ArrayList<>();

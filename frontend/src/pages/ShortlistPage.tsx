@@ -105,7 +105,7 @@ export function ShortlistPage() {
     try {
       await apiClient.post("/cart/items", {
         productId: item.productId,
-        seatQuantity: 1,
+        seats: 1,
       });
       setToast({
         type: "success",

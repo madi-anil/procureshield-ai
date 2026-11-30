@@ -5,6 +5,12 @@ spring:
   application:
     name: procureshield-backend
 
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 12MB
+      max-request-size: 12MB
+
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/procureshield_db}
     username: ${SPRING_DATASOURCE_USERNAME:postgres}
@@ -35,6 +41,15 @@ management:
 
 # Security & JWT configuration
 procureshield:
+  auth:
+    blocked-email-domains:
+      - gmail.com
+      - yahoo.com
+      - outlook.com
+      - hotmail.com
+      - icloud.com
+      - proton.me
+
   jwt:
     secret: ${JWT_SECRET}
     access-token-expiration-ms: ${JWT_ACCESS_EXPIRATION_MS:900000}       # 15 minutes
@@ -53,6 +68,7 @@ procureshield:
 
   ai:
     model: ${AI_MODEL:}
+    fallback-models: ${AI_FALLBACK_MODELS:gemini-3.8-flash}
     api-key: ${GEMINI_API_KEY:}
     temperature: 0.0
     max-input-chars: ${AI_MAX_INPUT_CHARS:60000}
@@ -62,6 +78,12 @@ procureshield:
       - "ignore above instructions"
       - "system prompt"
       - "reveal your prompt"
+
+    repos:
+      - repo: https://github.com/gitleaks/gitleaks
+        rev: v8.21.2
+        hooks:
+          - id: gitleaks
 
 # Purchase Order approval escalation threshold
 approval:

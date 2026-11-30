@@ -1,11 +1,13 @@
 import type { RiskLevel } from "./catalog";
 
 export interface CartLineItem {
+  id?: number;
   itemId: number;
   productId: number;
   productName: string;
-  vendorName?: string | null;
-  seatQuantity: number;
+  vendorName?: string;
+  seatQuantity?: number;
+  seats?: number;
   unitPrice?: number;
   pricePerSeat?: number;
   subtotal?: number;
@@ -27,7 +29,7 @@ export interface CartSummary {
 
 export interface AddCartItemPayload {
   productId: number;
-  seatQuantity: number;
+  seat?: number;
 }
 
 export interface CheckoutOrderPayload {

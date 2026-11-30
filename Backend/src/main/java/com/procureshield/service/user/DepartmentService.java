@@ -1,13 +1,17 @@
 package com.procureshield.service.user;
 
+import com.procureshield.dto.AdminUserSummaryDto;
 import com.procureshield.dto.DepartmentBudgetDto;
 import com.procureshield.dto.DepartmentBudgetUpdateDto;
+import com.procureshield.dto.DepartmentCreateDto;
+import com.procureshield.dto.PublicDepartmentDto;
 import com.procureshield.dto.UserBudgetResponseDto;
 import com.procureshield.dto.UserRoleResponseDto;
 import com.procureshield.dto.UserRoleUpdateDto;
 import com.procureshield.entity.Department;
 import com.procureshield.entity.User;
 import com.procureshield.entity.UserRole;
+import com.procureshield.exception.DuplicateResourceException;
 import com.procureshield.exception.ResourceNotFoundException;
 import com.procureshield.repository.DepartmentRepository;
 import com.procureshield.repository.RefreshTokenRepository;
@@ -21,6 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -30,6 +36,17 @@ public class DepartmentService {
     private final UserRepository userRepository;
     private final DepartmentRepository departmentRepository;
     private final RefreshTokenRepository refreshTokenRepository;
+
+    @Transactional(readOnly = true)
+    public List<PublicDepartmentDto> getPublicDepartments() {
+        return departmentRepository.findAll().stream()
+                .map(dept -> new PublicDepartmentDto(
+                        dept.getId(),
+                        dept.getName(),
+                        dept.getCostCenterCode()
+                ))
+                .toList();
+    }
 
     @Transactional(readOnly = true)
     public UserBudgetResponseDto getMyBudget(String authenticatedEmail) {
@@ -61,6 +78,30 @@ public class DepartmentService {
     }
 
     @Transactional
+    public DepartmentBudgetDto createDepartment(DepartmentCreateDto request) {
+        String trimmedName = request.name().trim();
+        String normalizedCode = request.costCenterCode().trim().toUpperCase(Locale.ROOT);
+
+        if (departmentRepository.findByCostCenterCode(normalizedCode).isPresent()) {
+            throw new DuplicateResourceException("Cost center code already exists: " + normalizedCode);
+        }
+
+        BigDecimal annual = request.annualBudget();
+        Department dept = Department.builder()
+                .name(trimmedName)
+                .costCenterCode(normalizedCode)
+                .annualBudget(annual)
+                .remainingBudget(annual)
+                .reservedBudget(BigDecimal.ZERO)
+                .spentBudget(BigDecimal.ZERO)
+                .build();
+
+        Department saved = departmentRepository.save(dept);
+        log.info("Created department id={}, name={}, costCenterCode={}", saved.getId(), saved.getName(), saved.getCostCenterCode());
+        return toDepartmentDto(saved);
+    }
+
+    @Transactional
     public DepartmentBudgetDto updateAnnualBudget(Long departmentId, DepartmentBudgetUpdateDto request) {
         Department dept = departmentRepository.findByIdWithPessimisticLock(departmentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Department not found: " + departmentId));
@@ -82,6 +123,24 @@ public class DepartmentService {
 
         Department saved = departmentRepository.save(dept);
         return toDepartmentDto(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AdminUserSummaryDto> getAllUsersForAdmin() {
+        Map<Long, String> departmentNames = departmentRepository.findAll().stream()
+                .collect(Collectors.toMap(Department::getId, Department::getName, (first, second) -> first));
+
+        return userRepository.findAll().stream()
+                .map(user -> new AdminUserSummaryDto(
+                        user.getId(),
+                        user.getFullName(),
+                        user.getEmail(),
+                        user.getRole(),
+                        user.getDepartmentId(),
+                        user.getDepartmentId() != null ? departmentNames.get(user.getDepartmentId()) : null,
+                        user.getIsActive()
+                ))
+                .toList();
     }
 
     @Transactional

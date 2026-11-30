@@ -1,9 +1,7 @@
 package com.procureshield.dto;
 
 import com.procureshield.entity.PurchaseOrderStatus;
-import jakarta.validation.constraints.Future;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -45,6 +43,19 @@ public class OrderDtos {
     ) {
     }
 
+    public record ManualAuditRequestDto(
+            @NotNull(message = "Risk score is required")
+            @Min(value = 1, message = "Risk score must be between 1 and 100")
+            @Max(value = 100, message = "Risk score must be between 1 and 100")
+            Integer aiRiskScore,
+
+            @NotBlank(message = "Legal review notes are required")
+            String legalReviewNotes,
+
+            boolean markReady
+    ) {
+    }
+
     public record OrderAuditLogDto(
             Long id,
             String actorName,
@@ -77,6 +88,23 @@ public class OrderDtos {
             String reviewedBy,
             Long auditLogId,
             LocalDateTime updatedAt
+    ) {
+    }
+
+    public record AuditorReviewRequestDto(
+            @NotBlank(message = "Audit recommendation is required")
+            String recommendation, // RECOMMEND_APPROVE | RECOMMEND_REJECT
+
+            @NotBlank(message = "Legal/compliance audit notes are required")
+            String notes
+    ) {
+    }
+
+    public record ContractTermsUpdateDto(
+            String justification,
+
+            @Future(message = "Contract end date must be in the future")
+            LocalDate contractEndDate
     ) {
     }
 

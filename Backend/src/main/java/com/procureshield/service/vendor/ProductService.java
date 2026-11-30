@@ -12,6 +12,7 @@ import com.procureshield.entity.RiskLevel;
 import com.procureshield.exception.ResourceNotFoundException;
 import com.procureshield.repository.ProductRepository;
 import com.procureshield.service.ai.AiComplianceService;
+import com.procureshield.dto.ProductDtos.ManualAuditRequestDto;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -20,6 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.Locale;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -59,7 +62,21 @@ public class ProductService {
             String search,
             Pageable pageable
     ) {
-        return productRepository.searchActiveCatalog(category, riskLevel, auditStatus, search, pageable)
+        String normalizedCategory = (category == null || category.isBlank() || "ALL".equalsIgnoreCase(category.trim()))
+                ? null
+                : category.trim().toLowerCase(Locale.ROOT);
+
+        String searchPattern = (search == null || search.isBlank())
+                ? null
+                : "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
+
+        return productRepository.searchActiveCatalog(
+                        normalizedCategory,
+                        riskLevel,
+                        auditStatus,
+                        searchPattern,
+                        pageable
+                )
                 .map(this::toResponseDto);
     }
 
@@ -218,5 +235,31 @@ public class ProductService {
                 product.getIsActive(),
                 product.getCreatedAt()
         );
+    }
+    @Transactional
+    public RiskScorecardResponseDto manualAudit(Long productId, ManualAuditRequestDto request) {
+        Product product = productRepository.findById(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found: " + productId));
+
+        int score = request.aiRiskScore();
+        RiskLevel level = RiskLevel.fromScore(score);
+
+        Map<String, Object> scorecard = new LinkedHashMap<>();
+        if (product.getAiRiskScorecard() != null) {
+            scorecard.putAll(product.getAiRiskScorecard());
+        }
+        scorecard.put("overallScore", score);
+        scorecard.put("riskLevel", level.name());
+        scorecard.put("auditorSummary", request.legalReviewNotes().trim());
+        scorecard.put("manualReviewCompleted", true);
+
+        product.setAiRiskScore(score);
+        product.setAiRiskLevel(level);
+        product.setAiRiskScorecard(scorecard);
+        product.setAuditFailureReason(null);
+        product.setAuditStatus(request.markReady() ? AuditStatus.READY : AuditStatus.MANUAL_REVIEW_REQUIRED);
+
+        Product saved = productRepository.save(product);
+        return getRiskScorecard(saved.getId());
     }
 }

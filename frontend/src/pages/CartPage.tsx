@@ -26,13 +26,21 @@ interface ToastMessage {
   text: string;
 }
 
+function getItemSeats(item: CartLineItem & { seats?: number }): number {
+  const value = Number(item.seats ?? item.seatQuantity ?? 1);
+  return Number.isFinite(value) && value > 0 ? value : 1;
+}
+
+
 function getItemUnitPrice(item: CartLineItem): number {
   return item.unitPrice ?? item.pricePerSeat ?? 0;
 }
 
-function getItemSubtotal(item: CartLineItem): number {
-  if (typeof item.subtotal === "number") return item.subtotal;
-  return getItemUnitPrice(item) * item.seatQuantity;
+
+function getItemSubtotal(item: CartLineItem & { seats?: number; lineTotal?: number }): number {
+  const explicit = item.lineTotal ?? item.subtotal;
+  if (typeof explicit === "number" && Number.isFinite(explicit)) return explicit;
+  return getItemUnitPrice(item) * getItemSeats(item);
 }
 
 function getRiskBadgeClass(score: number | null, riskLevel?: string | null): string {
@@ -100,15 +108,16 @@ export function CartPage() {
     void loadCart();
   }, []);
 
-  async function handleUpdateSeats(item: CartLineItem, nextSeats: number) {
+async function handleUpdateSeats(item: CartLineItem, nextSeats: number) {
     if (nextSeats < 1) return;
-    setBusyItemId(item.itemId);
+    const targetId = item.id ?? item.itemId ?? item.productId;
+    setBusyItemId(targetId);
     setToast(null);
     setCreatedOrder(null);
     try {
       const res = await apiClient.post<CartSummary>("/cart/items", {
         productId: item.productId,
-        seatQuantity: nextSeats,
+        seats: nextSeats,
       });
       if (res.data && Array.isArray(res.data.items)) {
         setCart({
@@ -133,11 +142,13 @@ export function CartPage() {
   }
 
   async function handleRemoveItem(item: CartLineItem) {
-    setBusyItemId(item.itemId);
+    const targetId = item.id ?? item.itemId;
+    if (!targetId) return;
+    setBusyItemId(targetId);
     setToast(null);
     setCreatedOrder(null);
     try {
-      const res = await apiClient.delete<CartSummary | undefined>(`/cart/items/${item.itemId}`);
+      const res = await apiClient.delete<CartSummary | undefined>(`/cart/items/${targetId}`);
       if (res.data && Array.isArray(res.data.items)) {
         setCart({
           ...res.data,
@@ -321,17 +332,19 @@ export function CartPage() {
         {!loading && !error && cart.items.length > 0 && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
             <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
-              {cart.items.map((item) => {
-                const isBusy = busyItemId === item.itemId;
+              {cart.items.map((item, idx) => {
+                const rowId = item.id ?? item.itemId ?? 0;
+                const isBusy = busyItemId === rowId;
                 const unitPrice = getItemUnitPrice(item);
                 const subtotal = getItemSubtotal(item);
                 const notReady = item.auditStatus && item.auditStatus !== "READY";
 
                 return (
                   <div
-                    key={item.itemId}
+                    key={rowId || `${item.productId}-${idx}`}
                     className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                   >
+                    
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="font-semibold text-slate-900">{item.productName}</h2>
@@ -359,47 +372,51 @@ export function CartPage() {
                       </p>
                     </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-4">
-                      <div className="inline-flex items-center rounded-lg border border-slate-300 bg-slate-50">
-                        <button
-                          type="button"
-                          disabled={isBusy || item.seatQuantity <= 1}
-                          onClick={() => void handleUpdateSeats(item, item.seatQuantity - 1)}
-                          aria-label={`Decrease seats for ${item.productName}`}
-                          className="p-1.5 text-slate-700 hover:bg-slate-200/70 disabled:opacity-40 rounded-l-lg cursor-pointer"
-                        >
-                          <Minus className="h-3.5 w-3.5" />
-                        </button>
-                        <span className="px-3 text-sm font-semibold text-slate-900">
-                          {item.seatQuantity}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleUpdateSeats(item, item.seatQuantity + 1)}
-                          aria-label={`Increase seats for ${item.productName}`}
-                          className="p-1.5 text-slate-700 hover:bg-slate-200/70 disabled:opacity-40 rounded-r-lg cursor-pointer"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-
-                      <div className="text-right min-w-[84px]">
-                        <p className="text-sm font-bold text-slate-900">
-                          ${subtotal.toLocaleString()}
-                        </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleRemoveItem(item)}
-                        aria-label={`Remove ${item.productName}`}
-                        className="p-2 rounded-lg border border-slate-300 text-slate-600 hover:bg-red-50 hover:border-red-200 hover:text-red-600 disabled:opacity-40 cursor-pointer"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
+                    {(() => {
+                      const currentSeats = getItemSeats(item);
+                      return (
+                         <div className="flex items-center justify-between sm:justify-end gap-4">
+                          <div className="inline-flex items-center rounded-lg border border-slate-300 bg-slate-50">
+                             <button
+                             type="button"
+                             disabled={isBusy || currentSeats <= 1}
+                             onClick={() => void handleUpdateSeats(item, currentSeats - 1)}
+                             aria-label={`Decrease seats for ${item.productName}`}
+                             className="p-1.5 text-slate-700 hover:bg-slate-200/70 disabled:opacity-40 rounded-l-lg cursor-pointer"
+                             >
+                              <Minus className="h-3.5 w-3.5" />
+                              </button>
+                              <span className="px-3 text-sm font-semibold text-slate-900">
+                                {currentSeats}
+                                </span>
+                                <button
+                                  type="button"
+                                 disabled={isBusy}
+                                 onClick={() => void handleUpdateSeats(item, currentSeats + 1)}
+                                 aria-label={`Increase seats for ${item.productName}`}
+                                 className="p-1.5 text-slate-700 hover:bg-slate-200/70 disabled:opacity-40 rounded-r-lg cursor-pointer"
+                                >
+                                  <Plus className="h-3.5 w-3.5" />
+                                  </button>
+                                  </div>
+                                  <div className="text-right min-w-[84px]">
+                                    <p className="text-sm font-bold text-slate-900">
+                                      ${subtotal.toLocaleString()}
+                                      </p>
+                                      </div>
+                                      
+                                       <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => void handleRemoveItem(item)}
+                                        aria-label={`Remove ${item.productName}`}
+                                        className="p-2 rounded-lg border border-slate-300 text-slate-600 hover:bg-red-50 hover:border-red-200 hover:text-red-600 disabled:opacity-40 cursor-pointer"
+                                       >
+                                      <Trash2 className="h-4 w-4" />
+                                      </button>
+                                       </div>
+                                   );
+                           })()}
                   </div>
                 );
               })}
