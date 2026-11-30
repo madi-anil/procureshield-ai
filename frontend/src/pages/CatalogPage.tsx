@@ -45,6 +45,7 @@ type ExtendedRiskScorecardResponse = RiskScorecardResponse & {
 };
 
 const MAX_SLA_BYTES = 10 * 1024 * 1024;
+const PAGE_SIZE = 12;
 const POLL_INTERVAL_MS = 3000;
 const MAX_POLL_ATTEMPTS = 10; // ~30 seconds
 
@@ -127,7 +128,10 @@ export function CatalogPage() {
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [debouncedSearch, setDebouncedSearch] = useState<string>("");
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
-  const [maxRiskScore, setMaxRiskScore] = useState<string>("");
+  const [riskLevelFilter, setRiskLevelFilter] = useState<string>("ALL");
+  const [page, setPage] = useState<number>(0);
+  const [totalPages, setTotalPages] = useState<number>(0);
+  const [apiCategories, setApiCategories] = useState<string[]>([]);
 
   const [bookmarkedIds, setBookmarkedIds] = useState<Set<number>>(() => new Set<number>());
   const [busyProductId, setBusyProductId] = useState<number | null>(null);
@@ -241,6 +245,7 @@ export function CatalogPage() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedSearch(searchTerm.trim().toLowerCase());
+      setPage(0);
     }, 300);
     return () => window.clearTimeout(timer);
   }, [searchTerm]);
@@ -252,20 +257,21 @@ export function CatalogPage() {
       setLoading(true);
       setError(null);
       try {
-        const params: Record<string, string | number> = { page: 0, size: 20 };
+        const params: Record<string, string | number> = { page, size: PAGE_SIZE, sort: "productName,asc" };
         if (selectedCategory !== "ALL") {
           params.category = selectedCategory;
         }
-        if (maxRiskScore.trim() !== "") {
-          const parsedScore = Number(maxRiskScore);
-          if (!Number.isNaN(parsedScore) && parsedScore >= 1 && parsedScore <= 100) {
-            params.maxRiskScore = parsedScore;
-          }
+        if (riskLevelFilter !== "ALL") {
+          params.riskLevel = riskLevelFilter;
+        }
+        if (debouncedSearch) {
+          params.search = debouncedSearch;
         }
 
         const res = await apiClient.get<PaginatedProductsPayload>("/products", { params });
         if (active) {
           setProducts(extractProductList(res.data));
+          setTotalPages(!Array.isArray(res.data) && typeof (res.data as unknown as { totalPages?: unknown })?.totalPages === "number" ? (res.data as unknown as { totalPages: number }).totalPages : 0);
         }
       } catch (err) {
         if (!active) return;
@@ -281,17 +287,34 @@ export function CatalogPage() {
     return () => {
       active = false;
     };
-  }, [selectedCategory, maxRiskScore]);
+  }, [selectedCategory, riskLevelFilter, debouncedSearch, page]);
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get<string[]>("/products/categories")
+      .then((res) => {
+        if (active && Array.isArray(res.data)) {
+          setApiCategories(res.data.filter(Boolean));
+        }
+      })
+      .catch(() => {
+        // Fallback to categories present on loaded page
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const categories = useMemo<string[]>(() => {
-    const set = new Set<string>(["ALL"]);
+    const set = new Set<string>(["ALL", ...apiCategories]);
     products.forEach((product) => {
       if (product.category) {
         set.add(product.category);
       }
     });
     return Array.from(set);
-  }, [products]);
+  }, [products, apiCategories]);
 
   const filteredProducts = useMemo<ProductItem[]>(() => {
     if (!debouncedSearch) return products;
@@ -579,18 +602,24 @@ export function CatalogPage() {
                 placeholder="Search by SaaS product, vendor, or category..."
                 className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
+              />
             </div>
 
             <div>
-              <input
-                type="number"
-                min={1}
-                max={100}
-                value={maxRiskScore}
-                onChange={(e) => setMaxRiskScore(e.target.value)}
-                placeholder="Max AI Risk Score (1–100, optional)"
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
+              <select
+                aria-label="Filter by AI Risk Level"
+                value={riskLevelFilter}
+                onChange={(e) => {
+                  setRiskLevelFilter(e.target.value);
+                  setPage(0);
+                }}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="ALL">All Risk Levels</option>
+                <option value="LOW">LOW Risk</option>
+                <option value="MEDIUM">MEDIUM Risk</option>
+                <option value="HIGH">HIGH Risk</option>
+              </select>
             </div>
           </div>
 
@@ -675,7 +704,7 @@ export function CatalogPage() {
                               item.aiRiskScore
                             )}`}
                           >
-                            Score {item.aiRiskScore} · {item.aiRiskLevel ?? ""}
+                            Score {item.aiRiskScore} Â· {item.aiRiskLevel ?? ""}
                           </span>
                         ) : null}
 
@@ -809,6 +838,30 @@ export function CatalogPage() {
         )}
 
         {/* AI Risk Scorecard Modal */}
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between pt-2 text-sm text-slate-600">
+            <span>Page {page + 1} of {totalPages}</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={page <= 0}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 disabled:opacity-50 cursor-pointer"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={page + 1 >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 disabled:opacity-50 cursor-pointer"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
+
         {scorecardOpen && (
           <div className="fixed inset-0 z-40 bg-slate-900/40 flex items-center justify-center p-4">
             <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-6 shadow-xl space-y-4">
@@ -865,7 +918,7 @@ export function CatalogPage() {
                           activeScorecard.aiRiskScore
                         )}`}
                       >
-                        {activeScorecard.aiRiskScore ?? "N/A"} · {activeScorecard.aiRiskLevel ?? ""}
+                        {activeScorecard.aiRiskScore ?? "N/A"} Â· {activeScorecard.aiRiskLevel ?? ""}
                       </span>
                     </div>
                   </div>

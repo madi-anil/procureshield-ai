@@ -20,6 +20,7 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClientException;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestTemplate;
 
 import java.io.IOException;
@@ -48,10 +49,9 @@ public class AiComplianceService {
     private final RiskScoringService riskScoringService;
     private final AiComplianceProperties aiProperties;
     private final ObjectMapper objectMapper;
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate = createTimedRestTemplate();
 
-    @Async
-    @Transactional
+    @Async("auditExecutor")
     public void auditSlaAsync(Long productId, String r2Key) {
         Product product = productRepository.findById(productId).orElse(null);
         if (product == null) {
@@ -98,16 +98,16 @@ public class AiComplianceService {
             productRepository.save(product);
 
         } catch (IOException | SecurityException ex) {
-            log.warn("Unreadable/encrypted PDF during audit for productId={}: {}", productId, ex.getMessage());
+            log.warn("Unreadable/encrypted PDF during audit for productId={}: {}", productId, ex.getClass().getSimpleName());
             markFailure(product, AuditStatus.FAILED, "UNREADABLE_PDF");
         } catch (RestClientException ex) {
-            log.warn("LLM call failed/timed out for productId={}: {}", productId, ex.getMessage());
+            log.warn("LLM call failed/timed out for productId={}: {}", productId, ex.getClass().getSimpleName());
             markFailure(product, AuditStatus.MANUAL_REVIEW_REQUIRED, "LLM_UNAVAILABLE");
         } catch (IllegalArgumentException ex) {
-            log.warn("Invalid/malformed LLM contract output for productId={}: {}", productId, ex.getMessage());
+            log.warn("Invalid/malformed LLM contract output for productId={}: {}", productId, ex.getClass().getSimpleName());
             markFailure(product, AuditStatus.MANUAL_REVIEW_REQUIRED, "INVALID_LLM_OUTPUT");
         } catch (MissingApiKeyException ex) {
-        log.warn("Gemini API key missing during audit for productId={}: {}", productId, ex.getMessage());
+        log.warn("Gemini API key missing during audit for productId={}: {}", productId, ex.getClass().getSimpleName());
         markFailure(product, AuditStatus.MANUAL_REVIEW_REQUIRED, "MISSING_GEMINI_API_KEY");
     } catch (Exception ex) {
             log.error("Unexpected error during SLA audit for productId={}", productId, ex);
@@ -213,7 +213,7 @@ public class AiComplianceService {
 
                     if (isTransient || isModelUnavailable) {
                         lastTransientException = ex;
-                        log.warn("Gemini model={} unavailable/busy ({}), trying next candidate model", model, msg);
+                        log.warn("Gemini model={} unavailable/busy ({}), trying next candidate model", model, ex.getClass().getSimpleName());
                         break;
                     }
 
@@ -265,5 +265,11 @@ public class AiComplianceService {
         product.setAiRiskLevel(null);
         product.setAiRiskScorecard(null);
         productRepository.save(product);
+    }
+    private static RestTemplate createTimedRestTemplate() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5_000);
+        factory.setReadTimeout(60_000);
+        return new RestTemplate(factory);
     }
 }

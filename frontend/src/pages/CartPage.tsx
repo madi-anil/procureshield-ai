@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { apiClient } from "../api/apiClient";
 import { AppLayout } from "../components/AppLayout";
-import type { CartLineItem, CartSummary, CheckoutOrderResponse } from "../types/cart";
+import type { BackendCartSummary, CartLineItem, CartSummary, CheckoutOrderResponse } from "../types/cart";
 
 interface ApiErrorPayload {
   message?: string;
@@ -55,6 +55,25 @@ function getRiskBadgeClass(score: number | null, riskLevel?: string | null): str
     return "bg-red-50 text-red-700 border-red-200";
   }
   return "bg-slate-100 text-slate-600 border-slate-200";
+}
+
+function normalizeCart(raw?: BackendCartSummary | CartSummary | null): CartSummary {
+  const items = Array.isArray(raw?.items) ? raw.items : [];
+  const rawCost = raw?.estimatedTotalCost ?? raw?.totalEstimatedCost ?? 0;
+  const parsedCost = Number(rawCost);
+  const totalEstimatedCost = Number.isFinite(parsedCost) ? parsedCost : 0;
+  const fallbackCount = "itemCount" in (raw ?? {}) && typeof (raw as CartSummary).itemCount === "number" ? (raw as CartSummary).itemCount! : items.length;
+  const totalItems = typeof raw?.totalItems === "number" ? raw.totalItems : fallbackCount;
+
+  return {
+    ...(raw as CartSummary),
+    items,
+    totalItems,
+    itemCount: totalItems,
+    estimatedTotalCost: totalEstimatedCost,
+    totalEstimatedCost,
+    exceedsRemainingBudget: Boolean(raw?.exceedsRemainingBudget),
+  };
 }
 
 function extractApiMessage(err: unknown, fallback: string): string {
@@ -115,15 +134,12 @@ async function handleUpdateSeats(item: CartLineItem, nextSeats: number) {
     setToast(null);
     setCreatedOrder(null);
     try {
-      const res = await apiClient.post<CartSummary>("/cart/items", {
+      const res = await apiClient.post<BackendCartSummary>("/cart/items", {
         productId: item.productId,
         seats: nextSeats,
       });
       if (res.data && Array.isArray(res.data.items)) {
-        setCart({
-          ...res.data,
-          totalEstimatedCost: res.data.totalEstimatedCost ?? 0,
-        });
+        setCart(normalizeCart(res.data));
       } else {
         await loadCart();
       }
@@ -150,10 +166,7 @@ async function handleUpdateSeats(item: CartLineItem, nextSeats: number) {
     try {
       const res = await apiClient.delete<CartSummary | undefined>(`/cart/items/${targetId}`);
       if (res.data && Array.isArray(res.data.items)) {
-        setCart({
-          ...res.data,
-          totalEstimatedCost: res.data.totalEstimatedCost ?? 0,
-        });
+        setCart(normalizeCart(res.data));
       } else {
         await loadCart();
       }
@@ -268,7 +281,7 @@ async function handleUpdateSeats(item: CartLineItem, nextSeats: number) {
             </p>
             <p className="text-xs text-emerald-800">
               Total Amount: ${Number(createdOrder.totalAmount ?? 0).toLocaleString()}
-              {createdOrder.requiresEscalation ? " · Escalation required for approval" : ""}
+              {createdOrder.requiresEscalation ? " Â· Escalation required for approval" : ""}
             </p>
           </div>
         )}
@@ -355,7 +368,7 @@ async function handleUpdateSeats(item: CartLineItem, nextSeats: number) {
                           )}`}
                         >
                           {item.aiRiskScore !== null
-                            ? `${item.aiRiskScore} · ${item.aiRiskLevel ?? ""}`
+                            ? `${item.aiRiskScore} Â· ${item.aiRiskLevel ?? ""}`
                             : "Pending Audit"}
                         </span>
                         {notReady && (

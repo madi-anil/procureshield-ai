@@ -4,6 +4,7 @@ import type { TokenRefreshResponse } from "../types/auth";
 const ACCESS_TOKEN_KEY = "procureshield_access_token";
 const REFRESH_TOKEN_KEY = "procureshield_refresh_token";
 const USER_KEY = "procureshield_user";
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
 
 export const tokenStorage = {
   getAccessToken: () => sessionStorage.getItem(ACCESS_TOKEN_KEY),
@@ -22,7 +23,7 @@ export const tokenStorage = {
 };
 
 export const apiClient = axios.create({
-  baseURL: "/api/v1",
+  baseURL: API_BASE_URL,
   headers: {
     "Content-Type": "application/json",
   },
@@ -86,7 +87,7 @@ apiClient.interceptors.response.use(
 
       try {
         const refreshResponse = await axios.post<TokenRefreshResponse>(
-          "/api/v1/auth/refresh",
+          `${API_BASE_URL}/auth/refresh`,
           { refreshToken }
         );
         const { accessToken: nextAccessToken, refreshToken: nextRefreshToken } =

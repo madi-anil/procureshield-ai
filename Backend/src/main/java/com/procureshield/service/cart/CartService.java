@@ -86,7 +86,7 @@ public class CartService {
         int totalSeats = 0;
         BigDecimal estimatedTotal = BigDecimal.ZERO;
         boolean highRiskWarning = false;
-        int highestRiskScore = 0;
+        Integer worstScore = null;
         List<Long> highRiskProductIds = new ArrayList<>();
 
         for (CartItem item : items) {
@@ -100,8 +100,8 @@ public class CartService {
                 highRiskWarning = true;
                 highRiskProductIds.add(product.getId());
             }
-            if (score != null && score > highestRiskScore) {
-                highestRiskScore = score;
+            if (score != null && (worstScore == null || score < worstScore)) {
+                worstScore = score;
             }
 
             totalSeats += item.getSeats();
@@ -123,6 +123,8 @@ public class CartService {
                     isHighRisk
             ));
         }
+
+        int highestRiskScore = worstScore != null ? worstScore : 0;
 
         Long departmentId = user.getDepartmentId();
         String departmentName = null;

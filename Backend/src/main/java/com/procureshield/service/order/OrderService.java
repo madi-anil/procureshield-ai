@@ -72,7 +72,7 @@ public class OrderService {
             throw new IllegalArgumentException("Recommendation must be RECOMMEND_APPROVE or RECOMMEND_REJECT.");
         }
 
-        PurchaseOrder order = findOrderOrThrow(poId);
+        PurchaseOrder order = findOrderForUpdateOrThrow(poId);
 
         if (order.getStatus() == PurchaseOrderStatus.REJECTED || order.getStatus() == PurchaseOrderStatus.COMPLETED) {
             throw new IllegalArgumentException("Cannot submit audit review on a closed purchase order.");
@@ -101,7 +101,7 @@ public class OrderService {
             ContractTermsUpdateDto request
     ) {
         User actor = getUserByEmail(actorEmail);
-        PurchaseOrder order = findOrderOrThrow(poId);
+        PurchaseOrder order = findOrderForUpdateOrThrow(poId);
 
         UserRole role = actor.getRole();
         boolean isDeptHead = role == UserRole.ROLE_DEPARTMENT_HEAD;
@@ -208,7 +208,7 @@ public class OrderService {
             if (product.getAiRiskScore() != null) {
                 highestRiskScore = highestRiskScore == null
                         ? product.getAiRiskScore()
-                        : Math.max(highestRiskScore, product.getAiRiskScore());
+                        : Math.min(highestRiskScore, product.getAiRiskScore());
             }
 
             PurchaseOrderItem lineItem = PurchaseOrderItem.builder()
@@ -279,7 +279,7 @@ public class OrderService {
     @Transactional
     public OrderStatusResponseDto updateStatus(String userEmail, Long poId, OrderStatusUpdateDto request) {
         User actor = getUserByEmail(userEmail);
-        PurchaseOrder order = findOrderOrThrow(poId);
+        PurchaseOrder order = findOrderForUpdateOrThrow(poId);
 
         PurchaseOrderStatus previousStatus = order.getStatus();
         OrderTransitionStatus target = request.newStatus();
@@ -409,6 +409,11 @@ public class OrderService {
 
     private PurchaseOrder findOrderOrThrow(Long poId) {
         return purchaseOrderRepository.findById(poId)
+                .orElseThrow(() -> new ResourceNotFoundException("Purchase order not found with id: " + poId));
+    }
+
+    private PurchaseOrder findOrderForUpdateOrThrow(Long poId) {
+        return purchaseOrderRepository.findByIdForUpdate(poId)
                 .orElseThrow(() -> new ResourceNotFoundException("Purchase order not found with id: " + poId));
     }
 

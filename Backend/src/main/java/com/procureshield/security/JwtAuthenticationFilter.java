@@ -1,5 +1,7 @@
 package com.procureshield.security;
 
+import com.procureshield.entity.User;
+import com.procureshield.repository.UserRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -15,12 +17,14 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Locale;
 
 @Component
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtTokenProvider jwtTokenProvider;
+    private final UserRepository userRepository;
 
     @Override
     protected void doFilterInternal(
@@ -36,20 +40,22 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         String token = authHeader.substring(7);
-        if (jwtTokenProvider.isTokenValid(token)
-                && SecurityContextHolder.getContext().getAuthentication() == null) {
+        String email = jwtTokenProvider.extractEmailIfValid(token);
 
-            String email = jwtTokenProvider.extractEmail(token);
-            String role = jwtTokenProvider.extractRole(token);
+        if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
+            String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+            User user = userRepository.findByEmail(normalizedEmail).orElse(null);
 
-            List<SimpleGrantedAuthority> authorities = role != null
-                    ? List.of(new SimpleGrantedAuthority(role))
-                    : List.of();
+            if (user != null && Boolean.TRUE.equals(user.getIsActive()) && user.getRole() != null) {
+                List<SimpleGrantedAuthority> authorities = List.of(
+                        new SimpleGrantedAuthority(user.getRole().name())
+                );
 
-            UsernamePasswordAuthenticationToken authentication =
-                    new UsernamePasswordAuthenticationToken(email, null, authorities);
-            authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-            SecurityContextHolder.getContext().setAuthentication(authentication);
+                UsernamePasswordAuthenticationToken authentication =
+                        new UsernamePasswordAuthenticationToken(user.getEmail(), null, authorities);
+                authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                SecurityContextHolder.getContext().setAuthentication(authentication);
+            }
         }
 
         filterChain.doFilter(request, response);

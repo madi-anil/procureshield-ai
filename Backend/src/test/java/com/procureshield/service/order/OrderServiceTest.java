@@ -207,7 +207,7 @@ class OrderServiceTest {
                 .build();
 
         when(userRepository.findByEmail(deptHead.getEmail())).thenReturn(Optional.of(deptHead));
-        when(purchaseOrderRepository.findById(501L)).thenReturn(Optional.of(order));
+        when(purchaseOrderRepository.findByIdForUpdate(501L)).thenReturn(Optional.of(order));
         when(departmentRepository.findByIdWithPessimisticLock(1L)).thenReturn(Optional.of(department));
         when(departmentRepository.save(any(Department.class))).thenAnswer(inv -> inv.getArgument(0));
         when(poAuditLogRepository.save(any(PoAuditLog.class))).thenAnswer(inv -> {
@@ -244,7 +244,7 @@ class OrderServiceTest {
                 .build();
 
         when(userRepository.findByEmail(deptHead.getEmail())).thenReturn(Optional.of(deptHead));
-        when(purchaseOrderRepository.findById(502L)).thenReturn(Optional.of(selfOrder));
+        when(purchaseOrderRepository.findByIdForUpdate(502L)).thenReturn(Optional.of(selfOrder));
 
         assertThrows(AccessDeniedException.class, () ->
                 orderService.updateStatus(
@@ -265,7 +265,7 @@ class OrderServiceTest {
                 .auditLogs(new ArrayList<>())
                 .build();
 
-        when(purchaseOrderRepository.findById(503L)).thenReturn(Optional.of(escalatedOrder));
+        when(purchaseOrderRepository.findByIdForUpdate(503L)).thenReturn(Optional.of(escalatedOrder));
 
         assertThrows(AccessDeniedException.class, () ->
                 orderService.updateStatus(
@@ -287,7 +287,7 @@ class OrderServiceTest {
                 .build();
 
         when(userRepository.findByEmail(admin.getEmail())).thenReturn(Optional.of(admin));
-        when(purchaseOrderRepository.findById(504L)).thenReturn(Optional.of(overBudgetOrder));
+        when(purchaseOrderRepository.findByIdForUpdate(504L)).thenReturn(Optional.of(overBudgetOrder));
         when(departmentRepository.findByIdWithPessimisticLock(1L)).thenReturn(Optional.of(department));
 
         assertThrows(IllegalArgumentException.class, () ->
@@ -313,7 +313,7 @@ class OrderServiceTest {
                 .build();
 
         when(userRepository.findByEmail(deptHead.getEmail())).thenReturn(Optional.of(deptHead));
-        when(purchaseOrderRepository.findById(505L)).thenReturn(Optional.of(pending));
+        when(purchaseOrderRepository.findByIdForUpdate(505L)).thenReturn(Optional.of(pending));
 
         assertThrows(IllegalArgumentException.class, () ->
                 orderService.updateStatus(
@@ -334,7 +334,7 @@ class OrderServiceTest {
                 .build();
 
         when(userRepository.findByEmail(admin.getEmail())).thenReturn(Optional.of(admin));
-        when(purchaseOrderRepository.findById(506L)).thenReturn(Optional.of(approved));
+        when(purchaseOrderRepository.findByIdForUpdate(506L)).thenReturn(Optional.of(approved));
         when(poAuditLogRepository.save(any(PoAuditLog.class))).thenAnswer(inv -> {
             PoAuditLog log = inv.getArgument(0);
             log.setId(9002L);

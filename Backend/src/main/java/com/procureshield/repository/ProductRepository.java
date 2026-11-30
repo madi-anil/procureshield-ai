@@ -37,5 +37,8 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
             Pageable pageable
     );
 
+    @Query("SELECT DISTINCT p.category FROM Product p WHERE p.isActive = true AND p.category IS NOT NULL ORDER BY p.category ASC")
+    List<String> findDistinctActiveCategories();
+
     List<Product> findByAuditStatusAndAuditStartedAtBefore(AuditStatus auditStatus, LocalDateTime cutoff);
 }

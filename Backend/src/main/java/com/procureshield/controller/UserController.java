@@ -6,6 +6,7 @@ import com.procureshield.dto.DepartmentBudgetUpdateDto;
 import com.procureshield.dto.DepartmentCreateDto;
 import com.procureshield.dto.PublicDepartmentDto;
 import com.procureshield.dto.UserBudgetResponseDto;
+import com.procureshield.dto.UserProfileUpdateDto;
 import com.procureshield.dto.UserRoleResponseDto;
 import com.procureshield.dto.UserRoleUpdateDto;
 import com.procureshield.service.user.DepartmentService;
@@ -88,5 +89,16 @@ public class UserController {
             Authentication authentication
     ) {
         return ResponseEntity.ok(departmentService.updateUserRole(id, request, authentication.getName()));
+    }
+
+    @PatchMapping("/users/{id}")
+    @PreAuthorize("hasRole('PROCUREMENT_ADMIN')")
+    @Operation(summary = "Update a user's email, department, or active status and revoke tokens when needed")
+    public ResponseEntity<AdminUserSummaryDto> updateUserProfile(
+            @PathVariable Long id,
+            @Valid @RequestBody UserProfileUpdateDto request,
+            Authentication authentication
+    ) {
+        return ResponseEntity.ok(departmentService.updateUserProfile(id, request, authentication.getName()));
     }
 }

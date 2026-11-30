@@ -44,7 +44,7 @@ public class PaymentService {
             throw new AccessDeniedException("Only a Procurement Admin can settle purchase orders.");
         }
 
-        PurchaseOrder order = purchaseOrderRepository.findById(poId)
+        PurchaseOrder order = purchaseOrderRepository.findByIdForUpdate(poId)
                 .orElseThrow(() -> new ResourceNotFoundException("Purchase order not found with id: " + poId));
 
         if (Objects.equals(order.getRequester().getId(), actor.getId())) {

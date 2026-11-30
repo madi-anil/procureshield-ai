@@ -113,7 +113,7 @@ class PaymentServiceTest {
     @Test
     void settleOrder_movesReservedToSpentAndCompletesPo() {
         when(userRepository.findByEmail(admin.getEmail())).thenReturn(Optional.of(admin));
-        when(purchaseOrderRepository.findById(501L)).thenReturn(Optional.of(issuedOrder));
+        when(purchaseOrderRepository.findByIdForUpdate(501L)).thenReturn(Optional.of(issuedOrder));
         when(paymentRepository.existsByPurchaseOrderId(501L)).thenReturn(false);
         when(departmentRepository.findByIdWithPessimisticLock(1L)).thenReturn(Optional.of(department));
         when(departmentRepository.save(any(Department.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -158,7 +158,7 @@ class PaymentServiceTest {
                 .build();
 
         when(userRepository.findByEmail(selfAdmin.getEmail())).thenReturn(Optional.of(selfAdmin));
-        when(purchaseOrderRepository.findById(501L)).thenReturn(Optional.of(issuedOrder));
+        when(purchaseOrderRepository.findByIdForUpdate(501L)).thenReturn(Optional.of(issuedOrder));
 
         assertThrows(AccessDeniedException.class, () -> paymentService.settleOrder(selfAdmin.getEmail(), 501L));
 
@@ -180,7 +180,7 @@ class PaymentServiceTest {
         department.setReservedBudget(new BigDecimal("2000.00"));
 
         when(userRepository.findByEmail(admin.getEmail())).thenReturn(Optional.of(admin));
-        when(purchaseOrderRepository.findById(501L)).thenReturn(Optional.of(issuedOrder));
+        when(purchaseOrderRepository.findByIdForUpdate(501L)).thenReturn(Optional.of(issuedOrder));
         when(paymentRepository.existsByPurchaseOrderId(501L)).thenReturn(false);
         when(departmentRepository.findByIdWithPessimisticLock(1L)).thenReturn(Optional.of(department));
 

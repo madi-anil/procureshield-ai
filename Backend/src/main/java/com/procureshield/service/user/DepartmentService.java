@@ -6,6 +6,7 @@ import com.procureshield.dto.DepartmentBudgetUpdateDto;
 import com.procureshield.dto.DepartmentCreateDto;
 import com.procureshield.dto.PublicDepartmentDto;
 import com.procureshield.dto.UserBudgetResponseDto;
+import com.procureshield.dto.UserProfileUpdateDto;
 import com.procureshield.dto.UserRoleResponseDto;
 import com.procureshield.dto.UserRoleUpdateDto;
 import com.procureshield.entity.Department;
@@ -177,6 +178,77 @@ public class DepartmentService {
         );
     }
 
+
+    @Transactional
+    public AdminUserSummaryDto updateUserProfile(
+            Long targetUserId,
+            UserProfileUpdateDto request,
+            String actorEmail
+    ) {
+        String normalizedActorEmail = actorEmail.trim().toLowerCase(Locale.ROOT);
+        User actor = userRepository.findByEmail(normalizedActorEmail)
+                .orElseThrow(() -> new ResourceNotFoundException("Authenticated user not found: " + normalizedActorEmail));
+
+        User targetUser = userRepository.findById(targetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("Target user not found: " + targetUserId));
+
+        if (Boolean.FALSE.equals(request.isActive()) && actor.getId().equals(targetUserId)) {
+            throw new AccessDeniedException("Admins cannot deactivate their own account");
+        }
+
+        boolean revokeTokens = false;
+
+        if (request.email() != null && !request.email().isBlank()) {
+            String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
+            if (!normalizedEmail.equalsIgnoreCase(targetUser.getEmail())) {
+                userRepository.findByEmail(normalizedEmail)
+                        .filter(existing -> !existing.getId().equals(targetUserId))
+                        .ifPresent(existing -> {
+                            throw new DuplicateResourceException("Email already in use: " + normalizedEmail);
+                        });
+                targetUser.setEmail(normalizedEmail);
+                revokeTokens = true;
+            }
+        }
+
+        if (request.departmentId() != null) {
+            departmentRepository.findById(request.departmentId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Department not found: " + request.departmentId()));
+            targetUser.setDepartmentId(request.departmentId());
+        }
+
+        if (request.isActive() != null) {
+            boolean previousActive = Boolean.TRUE.equals(targetUser.getIsActive());
+            boolean nextActive = request.isActive();
+            targetUser.setIsActive(nextActive);
+            if (previousActive && !nextActive) {
+                revokeTokens = true;
+            }
+        }
+
+        userRepository.save(targetUser);
+
+        if (revokeTokens) {
+            refreshTokenRepository.revokeAllActiveTokensByUserId(targetUserId);
+        }
+
+        String departmentName = null;
+        if (targetUser.getDepartmentId() != null) {
+            departmentName = departmentRepository.findById(targetUser.getDepartmentId())
+                    .map(Department::getName)
+                    .orElse(null);
+        }
+
+        return new AdminUserSummaryDto(
+                targetUser.getId(),
+                targetUser.getFullName(),
+                targetUser.getEmail(),
+                targetUser.getRole(),
+                targetUser.getDepartmentId(),
+                departmentName,
+                targetUser.getIsActive()
+        );
+    }
     private DepartmentBudgetDto toDepartmentDto(Department dept) {
         return new DepartmentBudgetDto(
                 dept.getId(),

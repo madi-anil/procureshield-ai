@@ -18,10 +18,13 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.Locale;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 @Service
@@ -133,7 +136,7 @@ public class ProductService {
         product.setAuditFailureReason(null);
         productRepository.save(product);
 
-        aiComplianceService.auditSlaAsync(productId, r2Key);
+        triggerAuditAfterCommit(productId, r2Key);
 
         return new SlaUploadResponseDto(
                 productId,
@@ -205,7 +208,7 @@ public class ProductService {
         product.setAuditFailureReason(null);
         productRepository.save(product);
 
-        aiComplianceService.auditSlaAsync(productId, product.getSlaPdfR2Key());
+        triggerAuditAfterCommit(productId, product.getSlaPdfR2Key());
 
         return new SlaUploadResponseDto(
                 productId,
@@ -261,5 +264,21 @@ public class ProductService {
 
         Product saved = productRepository.save(product);
         return getRiskScorecard(saved.getId());
+    }
+    @Transactional(readOnly = true)
+    public List<String> getCategories() {
+        return productRepository.findDistinctActiveCategories();
+    }
+    private void triggerAuditAfterCommit(Long productId, String r2Key) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    aiComplianceService.auditSlaAsync(productId, r2Key);
+                }
+            });
+        } else {
+            aiComplianceService.auditSlaAsync(productId, r2Key);
+        }
     }
 }

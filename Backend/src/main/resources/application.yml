@@ -92,3 +92,6 @@ approval:
 springdoc:
   swagger-ui:
     enabled: ${SWAGGER_UI_ENABLED:true}
+
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
