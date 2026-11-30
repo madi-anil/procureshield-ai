@@ -20,8 +20,8 @@ public class R2ClientConfig {
 
     @Bean
     public S3Client r2S3Client() {
-        String accessKey = r2Properties.getAccessKey() != null ? r2Properties.getAccessKey() : "placeholder";
-        String secretKey = r2Properties.getSecretKey() != null ? r2Properties.getSecretKey() : "placeholder";
+        String accessKey = (r2Properties.getAccessKey() != null && !r2Properties.getAccessKey().isBlank()) ? r2Properties.getAccessKey() : "placeholder";
+        String secretKey = (r2Properties.getSecretKey() != null && !r2Properties.getSecretKey().isBlank()) ? r2Properties.getSecretKey() : "placeholder";
         URI endpoint = URI.create(r2Properties.resolveEndpointUrl());
 
         return S3Client.builder()
@@ -37,8 +37,8 @@ public class R2ClientConfig {
 
     @Bean
     public S3Presigner r2S3Presigner() {
-        String accessKey = r2Properties.getAccessKey() != null ? r2Properties.getAccessKey() : "placeholder";
-        String secretKey = r2Properties.getSecretKey() != null ? r2Properties.getSecretKey() : "placeholder";
+        String accessKey = (r2Properties.getAccessKey() != null && !r2Properties.getAccessKey().isBlank()) ? r2Properties.getAccessKey() : "placeholder";
+        String secretKey = (r2Properties.getSecretKey() != null && !r2Properties.getSecretKey().isBlank()) ? r2Properties.getSecretKey() : "placeholder";
         URI endpoint = URI.create(r2Properties.resolveEndpointUrl());
 
         return S3Presigner.builder()

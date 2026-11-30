@@ -1,3 +1,11 @@
 procureshield:
   cors:
     allowed-origins: http://localhost:5173
+  jwt:
+    secret: local-dev-only-jwt-signing-secret-key-must-be-at-least-32-bytes-long-123456
+  r2:
+    account-id: local-dev-account
+    access-key: local-dev-access-key
+    secret-key: local-dev-secret-key
+    bucket-name: procureshield-docs
+    endpoint-url: https://local-dev-account.r2.cloudflarestorage.com
