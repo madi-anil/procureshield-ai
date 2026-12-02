@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import axios from "axios";
 import {
   ShoppingCart,
@@ -15,7 +15,12 @@ import {
 } from "lucide-react";
 import { apiClient } from "../api/apiClient";
 import { AppLayout } from "../components/AppLayout";
-import type { BackendCartSummary, CartLineItem, CartSummary, CheckoutOrderResponse } from "../types/cart";
+import type {
+  BackendCartSummary,
+  CartLineItem,
+  CartSummary,
+  CheckoutOrderResponse,
+} from "../types/cart";
 
 interface ApiErrorPayload {
   message?: string;
@@ -26,18 +31,22 @@ interface ToastMessage {
   text: string;
 }
 
+function getItemRowKey(item: CartLineItem, index: number): string | number {
+  return item.id ?? item.itemId ?? `${item.productId}-${index}`;
+}
+
 function getItemSeats(item: CartLineItem & { seats?: number }): number {
   const value = Number(item.seats ?? item.seatQuantity ?? 1);
   return Number.isFinite(value) && value > 0 ? value : 1;
 }
 
-
 function getItemUnitPrice(item: CartLineItem): number {
   return item.unitPrice ?? item.pricePerSeat ?? 0;
 }
 
-
-function getItemSubtotal(item: CartLineItem & { seats?: number; lineTotal?: number }): number {
+function getItemSubtotal(
+  item: CartLineItem & { seats?: number; lineTotal?: number }
+): number {
   const explicit = item.lineTotal ?? item.subtotal;
   if (typeof explicit === "number" && Number.isFinite(explicit)) return explicit;
   return getItemUnitPrice(item) * getItemSeats(item);
@@ -62,7 +71,10 @@ function normalizeCart(raw?: BackendCartSummary | CartSummary | null): CartSumma
   const rawCost = raw?.estimatedTotalCost ?? raw?.totalEstimatedCost ?? 0;
   const parsedCost = Number(rawCost);
   const totalEstimatedCost = Number.isFinite(parsedCost) ? parsedCost : 0;
-  const fallbackCount = "itemCount" in (raw ?? {}) && typeof (raw as CartSummary).itemCount === "number" ? (raw as CartSummary).itemCount! : items.length;
+  const fallbackCount =
+    "itemCount" in (raw ?? {}) && typeof (raw as CartSummary).itemCount === "number"
+      ? (raw as CartSummary).itemCount!
+      : items.length;
   const totalItems = typeof raw?.totalItems === "number" ? raw.totalItems : fallbackCount;
 
   return {
@@ -98,7 +110,7 @@ export function CartPage() {
   });
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [busyItemId, setBusyItemId] = useState<number | null>(null);
+  const [busyRowKey, setBusyRowKey] = useState<string | number | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const [justification, setJustification] = useState<string>("");
@@ -110,12 +122,8 @@ export function CartPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.get<CartSummary>("/cart");
-      setCart({
-        ...res.data,
-        items: res.data.items ?? [],
-        totalEstimatedCost: res.data.totalEstimatedCost ?? 0,
-      });
+      const res = await apiClient.get<BackendCartSummary | CartSummary>("/cart");
+      setCart(normalizeCart(res.data));
     } catch (err) {
       setError(extractApiMessage(err, "Could not load your requisition cart."));
     } finally {
@@ -127,10 +135,13 @@ export function CartPage() {
     void loadCart();
   }, []);
 
-async function handleUpdateSeats(item: CartLineItem, nextSeats: number) {
+  async function handleUpdateSeats(
+    item: CartLineItem,
+    rowKey: string | number,
+    nextSeats: number
+  ) {
     if (nextSeats < 1) return;
-    const targetId = item.id ?? item.itemId ?? item.productId;
-    setBusyItemId(targetId);
+    setBusyRowKey(rowKey);
     setToast(null);
     setCreatedOrder(null);
     try {
@@ -153,14 +164,14 @@ async function handleUpdateSeats(item: CartLineItem, nextSeats: number) {
         text: extractApiMessage(err, "Could not update seat quantity."),
       });
     } finally {
-      setBusyItemId(null);
+      setBusyRowKey(null);
     }
   }
 
-  async function handleRemoveItem(item: CartLineItem) {
+  async function handleRemoveItem(item: CartLineItem, rowKey: string | number) {
     const targetId = item.id ?? item.itemId;
     if (!targetId) return;
-    setBusyItemId(targetId);
+    setBusyRowKey(rowKey);
     setToast(null);
     setCreatedOrder(null);
     try {
@@ -180,11 +191,11 @@ async function handleUpdateSeats(item: CartLineItem, nextSeats: number) {
         text: extractApiMessage(err, "Could not remove line item."),
       });
     } finally {
-      setBusyItemId(null);
+      setBusyRowKey(null);
     }
   }
 
-  async function handleCheckout(e: React.FormEvent) {
+  async function handleCheckout(e: FormEvent) {
     e.preventDefault();
     if (cart.items.length === 0 || cart.checkoutBlocked) return;
 
@@ -234,7 +245,7 @@ async function handleUpdateSeats(item: CartLineItem, nextSeats: number) {
     submittingCheckout ||
     cart.items.length === 0 ||
     Boolean(cart.checkoutBlocked) ||
-    busyItemId !== null;
+    busyRowKey !== null;
 
   return (
     <AppLayout>
@@ -281,7 +292,7 @@ async function handleUpdateSeats(item: CartLineItem, nextSeats: number) {
             </p>
             <p className="text-xs text-emerald-800">
               Total Amount: ${Number(createdOrder.totalAmount ?? 0).toLocaleString()}
-              {createdOrder.requiresEscalation ? " Â· Escalation required for approval" : ""}
+              {createdOrder.requiresEscalation ? " · Escalation required for approval" : ""}
             </p>
           </div>
         )}
@@ -298,6 +309,18 @@ async function handleUpdateSeats(item: CartLineItem, nextSeats: number) {
               </p>
               <p className="text-xs text-rose-700 mt-0.5">
                 Your approver will see this AI risk score during Purchase Order review.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {cart.exceedsRemainingBudget && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-3 text-amber-900">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 mt-0.5" />
+            <div className="text-sm">
+              <p className="font-semibold">Estimated cost exceeds remaining department budget</p>
+              <p className="text-xs text-amber-800 mt-0.5">
+                Approval may be blocked or delayed unless additional budget is allocated.
               </p>
             </div>
           </div>
@@ -346,18 +369,18 @@ async function handleUpdateSeats(item: CartLineItem, nextSeats: number) {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
             <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
               {cart.items.map((item, idx) => {
-                const rowId = item.id ?? item.itemId ?? 0;
-                const isBusy = busyItemId === rowId;
+                const rowKey = getItemRowKey(item, idx);
+                const isBusy = busyRowKey === rowKey;
                 const unitPrice = getItemUnitPrice(item);
                 const subtotal = getItemSubtotal(item);
                 const notReady = item.auditStatus && item.auditStatus !== "READY";
+                const currentSeats = getItemSeats(item);
 
                 return (
                   <div
-                    key={rowId || `${item.productId}-${idx}`}
+                    key={rowKey}
                     className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                   >
-                    
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="font-semibold text-slate-900">{item.productName}</h2>
@@ -368,7 +391,7 @@ async function handleUpdateSeats(item: CartLineItem, nextSeats: number) {
                           )}`}
                         >
                           {item.aiRiskScore !== null
-                            ? `${item.aiRiskScore} Â· ${item.aiRiskLevel ?? ""}`
+                            ? `${item.aiRiskScore} · ${item.aiRiskLevel ?? ""}`
                             : "Pending Audit"}
                         </span>
                         {notReady && (
@@ -385,51 +408,47 @@ async function handleUpdateSeats(item: CartLineItem, nextSeats: number) {
                       </p>
                     </div>
 
-                    {(() => {
-                      const currentSeats = getItemSeats(item);
-                      return (
-                         <div className="flex items-center justify-between sm:justify-end gap-4">
-                          <div className="inline-flex items-center rounded-lg border border-slate-300 bg-slate-50">
-                             <button
-                             type="button"
-                             disabled={isBusy || currentSeats <= 1}
-                             onClick={() => void handleUpdateSeats(item, currentSeats - 1)}
-                             aria-label={`Decrease seats for ${item.productName}`}
-                             className="p-1.5 text-slate-700 hover:bg-slate-200/70 disabled:opacity-40 rounded-l-lg cursor-pointer"
-                             >
-                              <Minus className="h-3.5 w-3.5" />
-                              </button>
-                              <span className="px-3 text-sm font-semibold text-slate-900">
-                                {currentSeats}
-                                </span>
-                                <button
-                                  type="button"
-                                 disabled={isBusy}
-                                 onClick={() => void handleUpdateSeats(item, currentSeats + 1)}
-                                 aria-label={`Increase seats for ${item.productName}`}
-                                 className="p-1.5 text-slate-700 hover:bg-slate-200/70 disabled:opacity-40 rounded-r-lg cursor-pointer"
-                                >
-                                  <Plus className="h-3.5 w-3.5" />
-                                  </button>
-                                  </div>
-                                  <div className="text-right min-w-[84px]">
-                                    <p className="text-sm font-bold text-slate-900">
-                                      ${subtotal.toLocaleString()}
-                                      </p>
-                                      </div>
-                                      
-                                       <button
-                                        type="button"
-                                        disabled={isBusy}
-                                        onClick={() => void handleRemoveItem(item)}
-                                        aria-label={`Remove ${item.productName}`}
-                                        className="p-2 rounded-lg border border-slate-300 text-slate-600 hover:bg-red-50 hover:border-red-200 hover:text-red-600 disabled:opacity-40 cursor-pointer"
-                                       >
-                                      <Trash2 className="h-4 w-4" />
-                                      </button>
-                                       </div>
-                                   );
-                           })()}
+                    <div className="flex items-center justify-between sm:justify-end gap-4">
+                      <div className="inline-flex items-center rounded-lg border border-slate-300 bg-slate-50">
+                        <button
+                          type="button"
+                          disabled={isBusy || currentSeats <= 1}
+                          onClick={() => void handleUpdateSeats(item, rowKey, currentSeats - 1)}
+                          aria-label={`Decrease seats for ${item.productName}`}
+                          className="p-1.5 text-slate-700 hover:bg-slate-200/70 disabled:opacity-40 rounded-l-lg cursor-pointer"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="px-3 text-sm font-semibold text-slate-900">
+                          {currentSeats}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleUpdateSeats(item, rowKey, currentSeats + 1)}
+                          aria-label={`Increase seats for ${item.productName}`}
+                          className="p-1.5 text-slate-700 hover:bg-slate-200/70 disabled:opacity-40 rounded-r-lg cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="text-right min-w-[84px]">
+                        <p className="text-sm font-bold text-slate-900">
+                          ${subtotal.toLocaleString()}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleRemoveItem(item, rowKey)}
+                        aria-label={`Remove ${item.productName}`}
+                        className="p-2 rounded-lg border border-slate-300 text-slate-600 hover:bg-red-50 hover:border-red-200 hover:text-red-600 disabled:opacity-40 cursor-pointer"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
                 );
               })}

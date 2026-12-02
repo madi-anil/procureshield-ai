@@ -12,8 +12,6 @@ import java.util.List;
 @ConfigurationProperties(prefix = "procureshield.ai")
 @Getter
 @Setter
-
-
 public class AiComplianceProperties {
     private String model;
     private String apiKey;

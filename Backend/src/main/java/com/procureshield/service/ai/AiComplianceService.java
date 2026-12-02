@@ -16,15 +16,15 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClientException;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestTemplate;
 
 import java.io.IOException;
 import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -107,9 +107,10 @@ public class AiComplianceService {
             log.warn("Invalid/malformed LLM contract output for productId={}: {}", productId, ex.getClass().getSimpleName());
             markFailure(product, AuditStatus.MANUAL_REVIEW_REQUIRED, "INVALID_LLM_OUTPUT");
         } catch (MissingApiKeyException ex) {
-        log.warn("Gemini API key missing during audit for productId={}: {}", productId, ex.getClass().getSimpleName());
-        markFailure(product, AuditStatus.MANUAL_REVIEW_REQUIRED, "MISSING_GEMINI_API_KEY");
-    } catch (Exception ex) {
+            log.warn("Gemini API key missing during audit for productId={}: {}", productId, ex.getClass().getSimpleName());
+            markFailure(product, AuditStatus.MANUAL_REVIEW_REQUIRED, "MISSING_GEMINI_API_KEY");
+        } catch (Exception ex) {
+
             log.error("Unexpected error during SLA audit for productId={}", productId, ex);
             markFailure(product, AuditStatus.MANUAL_REVIEW_REQUIRED, "LLM_UNAVAILABLE");
         }
@@ -170,13 +171,16 @@ public class AiComplianceService {
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("x-goog-api-key", apiKey.trim());
+
 
         RestClientException lastTransientException = null;
 
         for (String model : candidateModels) {
             String url = String.format(
-                    "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s",
-                    model, apiKey.trim()
+                    "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent",
+
+                    model
             );
 
             for (int attempt = 1; attempt <= 2; attempt++) {
@@ -228,8 +232,8 @@ public class AiComplianceService {
     }
 
     private List<String> buildCandidateModels() {
-        List<String> defaults = List.of("gemini-3.8-flash", "gemini-2.5-flash");
-        java.util.LinkedHashSet<String> ordered = new java.util.LinkedHashSet<>();
+        List<String> defaults = List.of("gemini-3.8-flash", "gemini-3.5-flash-lite");
+        LinkedHashSet<String> ordered = new LinkedHashSet<>();
 
         if (aiProperties.getModel() != null && !aiProperties.getModel().isBlank()) {
             ordered.add(aiProperties.getModel().trim());
@@ -265,6 +269,7 @@ public class AiComplianceService {
         product.setAiRiskLevel(null);
         product.setAiRiskScorecard(null);
         productRepository.save(product);
+
     }
     private static RestTemplate createTimedRestTemplate() {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();

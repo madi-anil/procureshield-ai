@@ -2,6 +2,7 @@ package com.procureshield.service.vendor;
 
 import com.procureshield.dto.ProductDtos.AssetUploadResponseDto;
 import com.procureshield.dto.ProductDtos.CreateProductRequestDto;
+import com.procureshield.dto.ProductDtos.ManualAuditRequestDto;
 import com.procureshield.dto.ProductDtos.ProductResponseDto;
 import com.procureshield.dto.ProductDtos.RiskScorecardResponseDto;
 import com.procureshield.dto.ProductDtos.SlaUploadResponseDto;
@@ -12,7 +13,6 @@ import com.procureshield.entity.RiskLevel;
 import com.procureshield.exception.ResourceNotFoundException;
 import com.procureshield.repository.ProductRepository;
 import com.procureshield.service.ai.AiComplianceService;
-import com.procureshield.dto.ProductDtos.ManualAuditRequestDto;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -22,9 +22,9 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.util.Locale;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
@@ -218,6 +218,41 @@ public class ProductService {
         );
     }
 
+    @Transactional
+    public RiskScorecardResponseDto manualAudit(Long productId, ManualAuditRequestDto request) {
+        Product product = productRepository.findById(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found: " + productId));
+
+        int score = request.aiRiskScore();
+        RiskLevel level = RiskLevel.fromScore(score);
+        String summary = (request.legalReviewNotes() == null || request.legalReviewNotes().isBlank())
+                ? "Manual audit completed."
+                : request.legalReviewNotes().trim();
+
+        Map<String, Object> scorecard = new LinkedHashMap<>();
+        if (product.getAiRiskScorecard() != null) {
+            scorecard.putAll(product.getAiRiskScorecard());
+        }
+        scorecard.put("overallScore", score);
+        scorecard.put("riskLevel", level.name());
+        scorecard.put("auditorSummary", summary);
+        scorecard.put("manualReviewCompleted", true);
+
+        product.setAiRiskScore(score);
+        product.setAiRiskLevel(level);
+        product.setAiRiskScorecard(scorecard);
+        product.setAuditFailureReason(null);
+        product.setAuditStatus(request.markReady() ? AuditStatus.READY : AuditStatus.MANUAL_REVIEW_REQUIRED);
+
+        Product saved = productRepository.save(product);
+        return getRiskScorecard(saved.getId());
+    }
+
+    @Transactional(readOnly = true)
+    public List<String> getCategories() {
+        return productRepository.findDistinctActiveCategories();
+    }
+
     private ProductResponseDto toResponseDto(Product product) {
         return new ProductResponseDto(
                 product.getId(),
@@ -239,36 +274,7 @@ public class ProductService {
                 product.getCreatedAt()
         );
     }
-    @Transactional
-    public RiskScorecardResponseDto manualAudit(Long productId, ManualAuditRequestDto request) {
-        Product product = productRepository.findById(productId)
-                .orElseThrow(() -> new ResourceNotFoundException("Product not found: " + productId));
 
-        int score = request.aiRiskScore();
-        RiskLevel level = RiskLevel.fromScore(score);
-
-        Map<String, Object> scorecard = new LinkedHashMap<>();
-        if (product.getAiRiskScorecard() != null) {
-            scorecard.putAll(product.getAiRiskScorecard());
-        }
-        scorecard.put("overallScore", score);
-        scorecard.put("riskLevel", level.name());
-        scorecard.put("auditorSummary", request.legalReviewNotes().trim());
-        scorecard.put("manualReviewCompleted", true);
-
-        product.setAiRiskScore(score);
-        product.setAiRiskLevel(level);
-        product.setAiRiskScorecard(scorecard);
-        product.setAuditFailureReason(null);
-        product.setAuditStatus(request.markReady() ? AuditStatus.READY : AuditStatus.MANUAL_REVIEW_REQUIRED);
-
-        Product saved = productRepository.save(product);
-        return getRiskScorecard(saved.getId());
-    }
-    @Transactional(readOnly = true)
-    public List<String> getCategories() {
-        return productRepository.findDistinctActiveCategories();
-    }
     private void triggerAuditAfterCommit(Long productId, String r2Key) {
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {

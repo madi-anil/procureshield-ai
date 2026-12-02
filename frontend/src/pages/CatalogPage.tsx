@@ -602,7 +602,7 @@ export function CatalogPage() {
                 placeholder="Search by SaaS product, vendor, or category..."
                 className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
-              />
+          
             </div>
 
             <div>

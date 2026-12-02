@@ -16,10 +16,10 @@ public class AsyncSchedulingConfig {
     @Bean(name = "auditExecutor")
     public Executor auditExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setThreadNamePrefix("sla-audit-");
         executor.setCorePoolSize(2);
         executor.setMaxPoolSize(4);
         executor.setQueueCapacity(50);
+        executor.setThreadNamePrefix("sla-audit-");
         executor.initialize();
         return executor;
     }

@@ -51,7 +51,7 @@ public class DepartmentService {
 
     @Transactional(readOnly = true)
     public UserBudgetResponseDto getMyBudget(String authenticatedEmail) {
-        String normalizedEmail = authenticatedEmail.trim().toLowerCase(Locale.ROOT);
+        String normalizedEmail = normalizeEmail(authenticatedEmail);
         User user = userRepository.findByEmail(normalizedEmail)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + normalizedEmail));
 
@@ -87,7 +87,7 @@ public class DepartmentService {
             throw new DuplicateResourceException("Cost center code already exists: " + normalizedCode);
         }
 
-        BigDecimal annual = request.annualBudget();
+        BigDecimal annual = request.annualBudget() != null ? request.annualBudget() : BigDecimal.ZERO;
         Department dept = Department.builder()
                 .name(trimmedName)
                 .costCenterCode(normalizedCode)
@@ -107,10 +107,11 @@ public class DepartmentService {
         Department dept = departmentRepository.findByIdWithPessimisticLock(departmentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Department not found: " + departmentId));
 
-        BigDecimal currentAnnual = dept.getAnnualBudget();
-        BigDecimal newAnnual = request.annualBudget();
+        BigDecimal currentAnnual = dept.getAnnualBudget() != null ? dept.getAnnualBudget() : BigDecimal.ZERO;
+        BigDecimal currentRemaining = dept.getRemainingBudget() != null ? dept.getRemainingBudget() : BigDecimal.ZERO;
+        BigDecimal newAnnual = request.annualBudget() != null ? request.annualBudget() : BigDecimal.ZERO;
         BigDecimal delta = newAnnual.subtract(currentAnnual);
-        BigDecimal updatedRemaining = dept.getRemainingBudget().add(delta);
+        BigDecimal updatedRemaining = currentRemaining.add(delta);
 
         if (updatedRemaining.compareTo(BigDecimal.ZERO) < 0) {
             throw new IllegalArgumentException(
@@ -146,7 +147,7 @@ public class DepartmentService {
 
     @Transactional
     public UserRoleResponseDto updateUserRole(Long targetUserId, UserRoleUpdateDto request, String actorEmail) {
-        String normalizedActorEmail = actorEmail.trim().toLowerCase(Locale.ROOT);
+        String normalizedActorEmail = normalizeEmail(actorEmail);
         User actor = userRepository.findByEmail(normalizedActorEmail)
                 .orElseThrow(() -> new ResourceNotFoundException("Authenticated user not found: " + normalizedActorEmail));
 
@@ -178,14 +179,13 @@ public class DepartmentService {
         );
     }
 
-
     @Transactional
     public AdminUserSummaryDto updateUserProfile(
             Long targetUserId,
             UserProfileUpdateDto request,
             String actorEmail
     ) {
-        String normalizedActorEmail = actorEmail.trim().toLowerCase(Locale.ROOT);
+        String normalizedActorEmail = normalizeEmail(actorEmail);
         User actor = userRepository.findByEmail(normalizedActorEmail)
                 .orElseThrow(() -> new ResourceNotFoundException("Authenticated user not found: " + normalizedActorEmail));
 
@@ -199,7 +199,7 @@ public class DepartmentService {
         boolean revokeTokens = false;
 
         if (request.email() != null && !request.email().isBlank()) {
-            String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
+            String normalizedEmail = normalizeEmail(request.email());
             if (!normalizedEmail.equalsIgnoreCase(targetUser.getEmail())) {
                 userRepository.findByEmail(normalizedEmail)
                         .filter(existing -> !existing.getId().equals(targetUserId))
@@ -249,6 +249,11 @@ public class DepartmentService {
                 targetUser.getIsActive()
         );
     }
+
+    private String normalizeEmail(String email) {
+        return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+    }
+
     private DepartmentBudgetDto toDepartmentDto(Department dept) {
         return new DepartmentBudgetDto(
                 dept.getId(),

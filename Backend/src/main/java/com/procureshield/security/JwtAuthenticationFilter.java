@@ -23,6 +23,8 @@ import java.util.Locale;
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
+    private static final String BEARER_PREFIX = "Bearer ";
+
     private final JwtTokenProvider jwtTokenProvider;
     private final UserRepository userRepository;
 
@@ -34,15 +36,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     ) throws ServletException, IOException {
         String authHeader = request.getHeader("Authorization");
 
-        if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+        if (authHeader == null || !authHeader.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())) {
             filterChain.doFilter(request, response);
             return;
         }
 
-        String token = authHeader.substring(7);
-        String email = jwtTokenProvider.extractEmailIfValid(token);
+        String token = authHeader.substring(BEARER_PREFIX.length()).trim();
+        if (token.isEmpty()) {
+            filterChain.doFilter(request, response);
+            return;
+        }
 
-        if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
+        String email = jwtTokenProvider.extractEmailIfValid(token);
+        if (email != null && !email.isBlank() && SecurityContextHolder.getContext().getAuthentication() == null) {
             String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
             User user = userRepository.findByEmail(normalizedEmail).orElse(null);
 

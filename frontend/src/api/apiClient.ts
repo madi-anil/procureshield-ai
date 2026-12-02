@@ -6,6 +6,14 @@ const REFRESH_TOKEN_KEY = "procureshield_refresh_token";
 const USER_KEY = "procureshield_user";
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
 
+export const AUTH_EXPIRED_EVENT = "procureshield:auth-expired";
+
+function notifyAuthExpired() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
+  }
+}
+
 export const tokenStorage = {
   getAccessToken: () => sessionStorage.getItem(ACCESS_TOKEN_KEY),
   getRefreshToken: () => sessionStorage.getItem(REFRESH_TOKEN_KEY),
@@ -33,6 +41,9 @@ apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const token = tokenStorage.getAccessToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
+  }
+  if (typeof FormData !== "undefined" && config.data instanceof FormData) {
+    delete config.headers["Content-Type"];
   }
   return config;
 });
@@ -66,6 +77,7 @@ apiClient.interceptors.response.use(
       const refreshToken = tokenStorage.getRefreshToken();
       if (!refreshToken) {
         tokenStorage.clear();
+        notifyAuthExpired();
         return Promise.reject(error);
       }
 
@@ -101,6 +113,7 @@ apiClient.interceptors.response.use(
       } catch (refreshError) {
         tokenStorage.clear();
         resolveQueue(null);
+        notifyAuthExpired();
         return Promise.reject(refreshError);
       } finally {
         isRefreshing = false;
