@@ -39,7 +39,9 @@ import java.util.UUID;
 public class R2StorageService {
 
     private static final long MAX_PDF_BYTES = 10L * 1024 * 1024;   // 10 MB
+    private static final int MAX_PDF_PAGES = 150;
     private static final long MAX_LOGO_BYTES = 2L * 1024 * 1024;   // 2 MB
+    private static final int MAX_LOGO_DIMENSION = 4096;
     private static final Set<String> ALLOWED_LOGO_TYPES = Set.of("image/png", "image/jpeg");
     private static final byte[] PNG_MAGIC = new byte[]{
             (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A
@@ -61,6 +63,7 @@ public class R2StorageService {
     }
 
     public String uploadCompliancePdf(Long productId, String docType, MultipartFile file) {
+        validateProductId(productId);
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("Uploaded PDF file must not be empty.");
         }
@@ -68,21 +71,10 @@ public class R2StorageService {
             throw new IllegalArgumentException("Compliance PDF exceeds maximum size of 10 MB.");
         }
 
-        byte[] bytes;
-        try {
-            bytes = file.getBytes();
-        } catch (IOException ex) {
-            throw new IllegalStateException("Failed to read uploaded PDF bytes.", ex);
-        }
-
+        byte[] bytes = readBytesSafely(file, MAX_PDF_BYTES, "Failed to read uploaded PDF bytes.");
         validatePdfBytes(bytes);
 
-        String sanitizedType = docType == null
-                ? "sla"
-                : docType.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "");
-        if (sanitizedType.isBlank()) {
-            sanitizedType = "sla";
-        }
+        String sanitizedType = sanitizeDocType(docType);
         String objectKey = String.format("products/%d/%s-%s.pdf", productId, sanitizedType, UUID.randomUUID());
 
         if (!isR2Configured()) {
@@ -109,6 +101,7 @@ public class R2StorageService {
     }
 
     public String uploadLogo(Long productId, MultipartFile file) {
+        validateProductId(productId);
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("Logo file must not be empty.");
         }
@@ -120,13 +113,7 @@ public class R2StorageService {
             throw new IllegalArgumentException("Logo must be PNG or JPEG.");
         }
 
-        byte[] bytes;
-        try {
-            bytes = file.getBytes();
-        } catch (IOException ex) {
-            throw new IllegalStateException("Failed to read uploaded logo bytes.", ex);
-        }
-
+        byte[] bytes = readBytesSafely(file, MAX_LOGO_BYTES, "Failed to read uploaded logo bytes.");
         String normalizedType = contentType.toLowerCase(Locale.ROOT);
         validateLogoBytes(bytes, normalizedType);
 
@@ -155,33 +142,38 @@ public class R2StorageService {
     }
 
     public byte[] downloadObjectBytes(String objectKey) {
-        if (objectKey != null && objectKey.startsWith(LOCAL_KEY_PREFIX)) {
-            return readLocalFallback(objectKey);
+        String validatedKey = validateObjectKey(objectKey);
+        if (validatedKey.startsWith(LOCAL_KEY_PREFIX)) {
+            return readLocalFallback(validatedKey);
         }
 
         if (!isR2Configured()) {
+            if (existsLocally(validatedKey)) {
+                return readLocalFallback(LOCAL_KEY_PREFIX + validatedKey);
+            }
             throw new IllegalStateException("Cloudflare R2 credentials are not configured.");
         }
 
         try {
             GetObjectRequest getRequest = GetObjectRequest.builder()
                     .bucket(r2Properties.getBucketName())
-                    .key(objectKey)
+                    .key(validatedKey)
                     .build();
 
             ResponseBytes<GetObjectResponse> objectBytes = s3Client.getObjectAsBytes(getRequest);
             return objectBytes.asByteArray();
         } catch (SdkClientException ex) {
-            if (existsLocally(objectKey)) {
-                return readLocalFallback(LOCAL_KEY_PREFIX + objectKey);
+            if (existsLocally(validatedKey)) {
+                return readLocalFallback(LOCAL_KEY_PREFIX + validatedKey);
             }
             throw ex;
         }
     }
 
     public PresignedUrlResult generatePresignedGetUrl(String objectKey) {
-        if (objectKey != null && objectKey.startsWith(LOCAL_KEY_PREFIX)) {
-            resolveLocalPath(objectKey);
+        String validatedKey = validateObjectKey(objectKey);
+        if (validatedKey.startsWith(LOCAL_KEY_PREFIX)) {
+            resolveLocalPath(validatedKey);
             return new PresignedUrlResult("/api/v1/products/assets/local-fallback", Instant.now().plus(PRESIGNED_TTL));
         }
 
@@ -191,7 +183,7 @@ public class R2StorageService {
 
         GetObjectRequest getObjectRequest = GetObjectRequest.builder()
                 .bucket(r2Properties.getBucketName())
-                .key(objectKey)
+                .key(validatedKey)
                 .build();
 
         GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
@@ -203,6 +195,53 @@ public class R2StorageService {
         return new PresignedUrlResult(presigned.url().toString(), Instant.now().plus(PRESIGNED_TTL));
     }
 
+    private byte[] readBytesSafely(MultipartFile file, long maxBytes, String errorMessage) {
+        try {
+            byte[] bytes = file.getBytes();
+            if (bytes.length == 0) {
+                throw new IllegalArgumentException("Uploaded file must not be empty.");
+            }
+            if (bytes.length > maxBytes) {
+                throw new IllegalArgumentException("Uploaded file exceeds maximum allowed size.");
+            }
+            return bytes;
+        } catch (IOException ex) {
+            throw new IllegalStateException(errorMessage, ex);
+        }
+    }
+
+    private void validateProductId(Long productId) {
+        if (productId == null || productId <= 0) {
+            throw new IllegalArgumentException("Invalid product ID.");
+        }
+    }
+
+    private String sanitizeDocType(String docType) {
+        if (docType == null) {
+            return "sla";
+        }
+        String sanitized = docType.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "");
+        return sanitized.isBlank() ? "sla" : sanitized;
+    }
+
+    private String validateObjectKey(String objectKey) {
+        if (objectKey == null || objectKey.isBlank()) {
+            throw new IllegalArgumentException("Object key must not be blank.");
+        }
+        String trimmed = objectKey.trim();
+        if (trimmed.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("Invalid object key.");
+        }
+        String effective = trimmed.startsWith(LOCAL_KEY_PREFIX)
+                ? trimmed.substring(LOCAL_KEY_PREFIX.length())
+                : trimmed;
+        String normalized = effective.replace('\\', '/');
+        if (normalized.contains("..")) {
+            throw new IllegalArgumentException("Invalid storage key path.");
+        }
+        return trimmed;
+    }
+
     private void validatePdfBytes(byte[] bytes) {
         if (!hasPdfMagicHeader(bytes)) {
             throw new IllegalArgumentException("Invalid file format: file must be a valid PDF.");
@@ -210,6 +249,9 @@ public class R2StorageService {
         try (PDDocument document = Loader.loadPDF(bytes)) {
             if (document.isEncrypted()) {
                 throw new IllegalArgumentException("Encrypted PDFs are not supported for compliance upload.");
+            }
+            if (document.getNumberOfPages() > MAX_PDF_PAGES) {
+                throw new IllegalArgumentException("PDF exceeds maximum allowed page count of " + MAX_PDF_PAGES + ".");
             }
         } catch (IOException ex) {
             throw new IllegalArgumentException("Invalid or corrupted PDF file.", ex);
@@ -226,6 +268,11 @@ public class R2StorageService {
             BufferedImage image = ImageIO.read(new ByteArrayInputStream(bytes));
             if (image == null || image.getWidth() <= 0 || image.getHeight() <= 0) {
                 throw new IllegalArgumentException("Invalid or corrupted image content.");
+            }
+            if (image.getWidth() > MAX_LOGO_DIMENSION || image.getHeight() > MAX_LOGO_DIMENSION) {
+                throw new IllegalArgumentException(
+                        "Logo dimensions exceed maximum allowed size of " + MAX_LOGO_DIMENSION + "x" + MAX_LOGO_DIMENSION + "."
+                );
             }
         } catch (IOException ex) {
             throw new IllegalArgumentException("Unable to decode image content.", ex);
