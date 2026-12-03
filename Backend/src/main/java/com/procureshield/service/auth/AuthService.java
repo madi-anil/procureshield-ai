@@ -10,7 +10,6 @@ import com.procureshield.dto.UserSummaryDto;
 import com.procureshield.entity.RefreshToken;
 import com.procureshield.entity.User;
 import com.procureshield.entity.UserRole;
-import com.procureshield.exception.AccountLockedException;
 import com.procureshield.exception.DuplicateResourceException;
 import com.procureshield.exception.InvalidTokenException;
 import com.procureshield.exception.ResourceNotFoundException;
@@ -21,6 +20,7 @@ import com.procureshield.security.JwtTokenProvider;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,9 +28,13 @@ import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 @Service
@@ -38,8 +42,12 @@ import java.util.UUID;
 @Slf4j
 public class AuthService {
 
+    private static final String UNIFORM_AUTH_FAILURE_MESSAGE = "Invalid email or password";
+    private static final String DUMMY_BCRYPT_HASH =
+            "$2a$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW";
     private static final int MAX_FAILED_LOGIN_ATTEMPTS = 5;
     private static final long LOCK_DURATION_MINUTES = 15L;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final UserRepository userRepository;
     private final DepartmentRepository departmentRepository;
@@ -47,15 +55,27 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
 
+    @Value("${procureshield.auth.allowed-email-domains}")
+    private String allowedEmailDomainsRaw;
+
+    @Value("${procureshield.auth.require-admin-approval:true}")
+    private boolean requireAdminApproval;
+
+    @Value("${procureshield.auth.blocked-email-domains:gmail.com,yahoo.com,outlook.com,hotmail.com,icloud.com,proton.me}")
+    private List<String> blockedEmailDomains;
+
     @Value("${procureshield.jwt.refresh-token-expiration-ms:604800000}")
     private long refreshTokenExpirationMs;
 
-    @Value("${procureshield.auth.blocked-email-domains:gmail.com,yahoo.com,outlook.com,hotmail.com}")
-    private List<String> blockedEmailDomains;
+    public record LoginSession(AuthTokenResponseDto response, String refreshToken) {
+    }
+
+    public record RefreshSession(TokenRefreshResponseDto response, String refreshToken) {
+    }
 
     @Transactional
     public RegisterResponseDto register(RegisterRequestDto request) {
-        String normalizedEmail = request.email().trim().toLowerCase();
+        String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
 
         validateCorporateEmail(normalizedEmail);
 
@@ -67,18 +87,26 @@ public class AuthService {
             throw new DuplicateResourceException("An account with this email already exists");
         }
 
+        boolean activeOnRegistration = !requireAdminApproval;
+
         User user = User.builder()
                 .email(normalizedEmail)
                 .passwordHash(passwordEncoder.encode(request.password()))
                 .fullName(request.fullName().trim())
                 .departmentId(request.departmentId())
                 .role(UserRole.ROLE_EMPLOYEE)
-                .isActive(true)
+                .isActive(activeOnRegistration)
                 .failedLoginAttempts(0)
+                .lockedUntil(null)
                 .build();
 
         User saved = userRepository.save(user);
-        log.info("Registered new employee userId={}", saved.getId());
+        log.info(
+                "Registered new employee userId={}, requireAdminApproval={}, isActive={}",
+                saved.getId(),
+                requireAdminApproval,
+                saved.getIsActive()
+        );
 
         return new RegisterResponseDto(
                 saved.getId(),
@@ -92,22 +120,26 @@ public class AuthService {
         );
     }
 
-    @Transactional(noRollbackFor = {InvalidTokenException.class, AccountLockedException.class})
-    public AuthTokenResponseDto login(LoginRequestDto request) {
-        String normalizedEmail = request.email().trim().toLowerCase();
+    @Transactional(noRollbackFor = InvalidTokenException.class)
+    public LoginSession loginWithRefreshCookie(LoginRequestDto request) {
+        String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
         LocalDateTime now = LocalDateTime.now();
 
-        User user = userRepository.findByEmail(normalizedEmail)
-                .orElseThrow(() -> new InvalidTokenException("Invalid email or password"));
+        User user = userRepository.findByEmail(normalizedEmail).orElse(null);
+        if (user == null) {
+            passwordEncoder.matches(request.password(), DUMMY_BCRYPT_HASH);
+            log.warn("Login failed for unknown email attempt");
+            throw new InvalidTokenException(UNIFORM_AUTH_FAILURE_MESSAGE);
+        }
 
         if (!Boolean.TRUE.equals(user.getIsActive())) {
-            throw new InvalidTokenException("Account is inactive");
+            log.warn("Login rejected for inactive account userId={}", user.getId());
+            throw new InvalidTokenException(UNIFORM_AUTH_FAILURE_MESSAGE);
         }
 
         if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(now)) {
-            throw new AccountLockedException(
-                    "Account locked due to repeated failed login attempts. Try again after " + user.getLockedUntil()
-            );
+            log.warn("Login rejected for locked account userId={}, lockedUntil={}", user.getId(), user.getLockedUntil());
+            throw new InvalidTokenException(UNIFORM_AUTH_FAILURE_MESSAGE);
         }
 
         if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
@@ -115,17 +147,28 @@ public class AuthService {
             user.setFailedLoginAttempts(attempts);
             if (attempts >= MAX_FAILED_LOGIN_ATTEMPTS) {
                 user.setLockedUntil(now.plusMinutes(LOCK_DURATION_MINUTES));
+                log.warn(
+                        "Account locked after {} failed attempts for userId={}, lockedUntil={}",
+                        attempts,
+                        user.getId(),
+                        user.getLockedUntil()
+                );
+            } else {
+                log.warn("Failed login attempt {} for userId={}", attempts, user.getId());
             }
             userRepository.save(user);
-            throw new InvalidTokenException("Invalid email or password");
+            throw new InvalidTokenException(UNIFORM_AUTH_FAILURE_MESSAGE);
         }
 
-        user.setFailedLoginAttempts(0);
-        user.setLockedUntil(null);
-        userRepository.save(user);
+        if ((user.getFailedLoginAttempts() != null && user.getFailedLoginAttempts() > 0) || user.getLockedUntil() != null) {
+            user.setFailedLoginAttempts(0);
+            user.setLockedUntil(null);
+            userRepository.save(user);
+        }
 
         String accessToken = jwtTokenProvider.generateAccessToken(user);
-        String rawRefreshToken = issueRefreshToken(user.getId());
+        UUID familyId = UUID.randomUUID();
+        String rawRefreshToken = issueRefreshToken(user.getId(), familyId, now);
 
         UserSummaryDto summary = new UserSummaryDto(
                 user.getId(),
@@ -136,48 +179,111 @@ public class AuthService {
                 null
         );
 
-        return new AuthTokenResponseDto(
+        AuthTokenResponseDto dto = new AuthTokenResponseDto(
                 "Bearer",
                 accessToken,
-                rawRefreshToken,
+                null,
                 jwtTokenProvider.getAccessTokenExpirationSeconds(),
                 summary
         );
+        return new LoginSession(dto, rawRefreshToken);
     }
 
-    @Transactional
-    public TokenRefreshResponseDto refresh(RefreshTokenRequestDto request) {
-        String providedHash = hashToken(request.refreshToken().trim());
+    @Transactional(noRollbackFor = InvalidTokenException.class)
+    public AuthTokenResponseDto login(LoginRequestDto request) {
+        return loginWithRefreshCookie(request).response();
+    }
 
-        RefreshToken storedToken = refreshTokenRepository.findByTokenHash(providedHash)
-                .orElseThrow(() -> new InvalidTokenException("Invalid refresh token"));
+    @Transactional(noRollbackFor = InvalidTokenException.class)
+    public RefreshSession refreshWithToken(String rawRefreshToken) {
+        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
+            throw new InvalidTokenException(UNIFORM_AUTH_FAILURE_MESSAGE);
+        }
+
+        String providedHash = hashToken(rawRefreshToken.trim());
+        LocalDateTime now = LocalDateTime.now();
+
+        RefreshToken storedToken = refreshTokenRepository.findByTokenHashForUpdate(providedHash)
+                .orElseThrow(() -> new InvalidTokenException(UNIFORM_AUTH_FAILURE_MESSAGE));
 
         if (Boolean.TRUE.equals(storedToken.getRevoked())) {
-            throw new InvalidTokenException("Refresh token has been revoked");
+            int revokedCount = refreshTokenRepository.revokeFamily(storedToken.getFamilyId());
+            log.warn(
+                    "Refresh token reuse detected for tokenId={}, familyId={}, userId={}; revoked {} tokens in family",
+                    storedToken.getId(),
+                    storedToken.getFamilyId(),
+                    storedToken.getUserId(),
+                    revokedCount
+            );
+            throw new InvalidTokenException(UNIFORM_AUTH_FAILURE_MESSAGE);
         }
 
-        if (storedToken.getExpiresAt().isBefore(LocalDateTime.now())) {
-            throw new InvalidTokenException("Refresh token has expired");
+        if (storedToken.getExpiresAt().isBefore(now)) {
+            storedToken.setRevoked(true);
+            refreshTokenRepository.save(storedToken);
+            refreshTokenRepository.revokeFamily(storedToken.getFamilyId());
+            log.warn("Expired refresh token presented for tokenId={}, familyId={}", storedToken.getId(), storedToken.getFamilyId());
+            throw new InvalidTokenException(UNIFORM_AUTH_FAILURE_MESSAGE);
         }
 
-        User user = userRepository.findById(storedToken.getUserId())
-                .orElseThrow(() -> new InvalidTokenException("User not found for refresh token"));
-
-        if (!Boolean.TRUE.equals(user.getIsActive())) {
-            throw new InvalidTokenException("Account is inactive");
+        User user = userRepository.findById(storedToken.getUserId()).orElse(null);
+        if (user == null || !Boolean.TRUE.equals(user.getIsActive())) {
+            refreshTokenRepository.revokeFamily(storedToken.getFamilyId());
+            log.warn(
+                    "Refresh rejected for missing or inactive userId={}, familyId={}",
+                    storedToken.getUserId(),
+                    storedToken.getFamilyId()
+            );
+            throw new InvalidTokenException(UNIFORM_AUTH_FAILURE_MESSAGE);
         }
 
         storedToken.setRevoked(true);
         refreshTokenRepository.save(storedToken);
 
         String newAccessToken = jwtTokenProvider.generateAccessToken(user);
-        String newRefreshToken = issueRefreshToken(user.getId());
+        String newRefreshToken = issueRefreshToken(user.getId(), storedToken.getFamilyId(), now);
 
-        return new TokenRefreshResponseDto(
+        TokenRefreshResponseDto dto = new TokenRefreshResponseDto(
                 newAccessToken,
-                newRefreshToken,
+                null,
                 jwtTokenProvider.getAccessTokenExpirationSeconds()
         );
+        return new RefreshSession(dto, newRefreshToken);
+    }
+
+    @Transactional(noRollbackFor = InvalidTokenException.class)
+    public TokenRefreshResponseDto refresh(RefreshTokenRequestDto request) {
+        return refreshWithToken(request != null ? request.refreshToken() : null).response();
+    }
+
+    @Transactional
+    public void logout(String rawRefreshToken) {
+        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
+            return;
+        }
+        String tokenHash = hashToken(rawRefreshToken.trim());
+        refreshTokenRepository.findByTokenHash(tokenHash)
+                .ifPresent(token -> refreshTokenRepository.revokeFamily(token.getFamilyId()));
+    }
+
+    @Transactional
+    public void unlockUser(Long userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
+        user.setFailedLoginAttempts(0);
+        user.setLockedUntil(null);
+        userRepository.save(user);
+        log.info("Unlocked account for userId={}", userId);
+    }
+
+    @Scheduled(cron = "0 30 3 * * *")
+    @Transactional
+    public void purgeExpiredRefreshTokens() {
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(1);
+        int deleted = refreshTokenRepository.deleteExpiredBefore(cutoff);
+        if (deleted > 0) {
+            log.info("Purged {} expired refresh tokens older than {}", deleted, cutoff);
+        }
     }
 
     private void validateCorporateEmail(String normalizedEmail) {
@@ -185,23 +291,41 @@ public class AuthService {
         if (atIndex <= 0 || atIndex == normalizedEmail.length() - 1) {
             throw new IllegalArgumentException("Invalid email address");
         }
-        String domain = normalizedEmail.substring(atIndex + 1);
+        String domain = normalizedEmail.substring(atIndex + 1).trim().toLowerCase(Locale.ROOT);
+
+        List<String> allowedDomains = Arrays.stream(allowedEmailDomainsRaw.split(","))
+                .map(String::trim)
+                .map(s -> s.toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .toList();
+
+        if (allowedDomains.isEmpty()) {
+            throw new IllegalStateException("procureshield.auth.allowed-email-domains must contain at least one domain");
+        }
+
+        if (!allowedDomains.contains(domain)) {
+            throw new IllegalArgumentException("Registration is restricted to approved corporate email domains");
+        }
+
         if (blockedEmailDomains != null && blockedEmailDomains.stream()
                 .map(String::trim)
-                .map(String::toLowerCase)
+                .map(s -> s.toLowerCase(Locale.ROOT))
                 .anyMatch(domain::equals)) {
             throw new IllegalArgumentException("Personal email domains are not allowed; use a corporate email address");
         }
     }
 
-    private String issueRefreshToken(Long userId) {
-        String rawToken = UUID.randomUUID() + "." + UUID.randomUUID();
+    private String issueRefreshToken(Long userId, UUID familyId, LocalDateTime now) {
+        byte[] randomBytes = new byte[32];
+        SECURE_RANDOM.nextBytes(randomBytes);
+        String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
         long expirationSeconds = Math.max(1L, refreshTokenExpirationMs / 1000L);
 
         RefreshToken tokenEntity = RefreshToken.builder()
                 .userId(userId)
+                .familyId(familyId)
                 .tokenHash(hashToken(rawToken))
-                .expiresAt(LocalDateTime.now().plusSeconds(expirationSeconds))
+                .expiresAt(now.plusSeconds(expirationSeconds))
                 .revoked(false)
                 .build();
 

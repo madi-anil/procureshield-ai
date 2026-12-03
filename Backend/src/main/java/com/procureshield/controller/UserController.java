@@ -9,6 +9,7 @@ import com.procureshield.dto.UserBudgetResponseDto;
 import com.procureshield.dto.UserProfileUpdateDto;
 import com.procureshield.dto.UserRoleResponseDto;
 import com.procureshield.dto.UserRoleUpdateDto;
+import com.procureshield.service.auth.AuthService;
 import com.procureshield.service.user.DepartmentService;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
@@ -33,6 +34,7 @@ import java.util.List;
 public class UserController {
 
     private final DepartmentService departmentService;
+    private final AuthService authService;
 
     @GetMapping("/departments/public")
     @Operation(summary = "List public departments for registration")
@@ -100,5 +102,13 @@ public class UserController {
             Authentication authentication
     ) {
         return ResponseEntity.ok(departmentService.updateUserProfile(id, request, authentication.getName()));
+    }
+
+    @PostMapping("/users/{id}/unlock")
+    @PreAuthorize("hasRole('PROCUREMENT_ADMIN')")
+    @Operation(summary = "Unlock a user account and reset failed login attempts")
+    public ResponseEntity<Void> unlockUser(@PathVariable Long id) {
+        authService.unlockUser(id);
+        return ResponseEntity.noContent().build();
     }
 }
