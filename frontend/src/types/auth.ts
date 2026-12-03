@@ -39,13 +39,13 @@ export interface RegisterResponse {
 export interface AuthTokenResponse {
   tokenType: string;
   accessToken: string;
-  refreshToken: string;
+  refreshToken?: string;
   expiresInSeconds: number;
   user: UserSummary;
 }
 
 export interface TokenRefreshResponse {
   accessToken: string;
-  refreshToken: string;
+  refreshToken?: string;
   expiresInSeconds: number;
 }

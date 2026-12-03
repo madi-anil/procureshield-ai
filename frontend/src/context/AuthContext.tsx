@@ -18,13 +18,13 @@ import type {
 
 const USER_STORAGE_KEY = "procureshield_user";
 
-interface AuthContextValue {
+export interface AuthContextValue {
   user: UserSummary | null;
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (payload: LoginRequest) => Promise<UserSummary>;
   register: (payload: RegisterRequest) => Promise<RegisterResponse>;
-  logout: () => void;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -41,16 +41,19 @@ function loadStoredUser(): UserSummary | null {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserSummary | null>(() => loadStoredUser());
+  const [accessToken, setAccessToken] = useState<string | null>(() =>
+    tokenStorage.getAccessToken()
+  );
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
-    const handleStorageChange = () => {
-      if (!tokenStorage.getAccessToken()) {
+    const unsubscribe = tokenStorage.subscribe((nextToken) => {
+      setAccessToken(nextToken);
+      if (!nextToken) {
         setUser(null);
       }
-    };
-    window.addEventListener("storage", handleStorageChange);
-    return () => window.removeEventListener("storage", handleStorageChange);
+    });
+    return unsubscribe;
   }, []);
 
   const login = useCallback(async (payload: LoginRequest): Promise<UserSummary> => {
@@ -58,11 +61,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const response = await apiClient.post<AuthTokenResponse>(
         "/auth/login",
-        payload
+        payload,
+        { withCredentials: true }
       );
-      const { accessToken, refreshToken, user: loggedInUser } = response.data;
-      tokenStorage.setTokens(accessToken, refreshToken);
+      const { accessToken: nextAccessToken, user: loggedInUser } = response.data;
+      tokenStorage.setAccessToken(nextAccessToken);
       sessionStorage.setItem(USER_STORAGE_KEY, JSON.stringify(loggedInUser));
+      setAccessToken(nextAccessToken);
       setUser(loggedInUser);
       return loggedInUser;
     } finally {
@@ -86,22 +91,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     []
   );
 
-  const logout = useCallback(() => {
-    tokenStorage.clear();
-    sessionStorage.removeItem(USER_STORAGE_KEY);
-    setUser(null);
+  const logout = useCallback(async () => {
+    try {
+      await apiClient.post("/auth/logout", undefined, {
+        withCredentials: true,
+        _skipAuthRefresh: true,
+      } as Record<string, unknown>);
+    } catch {
+      // Proceed with local cleanup even if cookie/token was already expired or absent
+    } finally {
+      tokenStorage.clear();
+      sessionStorage.removeItem(USER_STORAGE_KEY);
+      setAccessToken(null);
+      setUser(null);
+    }
   }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
-      isAuthenticated: Boolean(user && tokenStorage.getAccessToken()),
+      isAuthenticated: Boolean(user && accessToken),
       isLoading,
       login,
       register,
       logout,
     }),
-    [user, isLoading, login, register, logout]
+    [user, accessToken, isLoading, login, register, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

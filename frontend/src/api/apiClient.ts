@@ -2,11 +2,30 @@ import axios, { type AxiosError, type InternalAxiosRequestConfig } from "axios";
 import type { TokenRefreshResponse } from "../types/auth";
 
 const ACCESS_TOKEN_KEY = "procureshield_access_token";
-const REFRESH_TOKEN_KEY = "procureshield_refresh_token";
 const USER_KEY = "procureshield_user";
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
 
 export const AUTH_EXPIRED_EVENT = "procureshield:auth-expired";
+
+type TokenListener = (token: string | null) => void;
+const listeners = new Set<TokenListener>();
+
+let inMemoryAccessToken: string | null = null;
+
+function readInitialAccessToken(): string | null {
+  if (inMemoryAccessToken) return inMemoryAccessToken;
+  try {
+    const stored = sessionStorage.getItem(ACCESS_TOKEN_KEY);
+    inMemoryAccessToken = stored;
+    return stored;
+  } catch {
+    return null;
+  }
+}
+
+function emitAccessToken(token: string | null) {
+  listeners.forEach((listener) => listener(token));
+}
 
 function notifyAuthExpired() {
   if (typeof window !== "undefined") {
@@ -15,23 +34,44 @@ function notifyAuthExpired() {
 }
 
 export const tokenStorage = {
-  getAccessToken: () => sessionStorage.getItem(ACCESS_TOKEN_KEY),
-  getRefreshToken: () => sessionStorage.getItem(REFRESH_TOKEN_KEY),
-  setTokens: (accessToken: string, refreshToken?: string) => {
-    sessionStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
-    if (refreshToken) {
-      sessionStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  getAccessToken: (): string | null => readInitialAccessToken(),
+  setAccessToken: (accessToken: string | null) => {
+    inMemoryAccessToken = accessToken;
+    try {
+      if (accessToken) {
+        sessionStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
+      } else {
+        sessionStorage.removeItem(ACCESS_TOKEN_KEY);
+      }
+    } catch {
+      // Ignore storage access errors in restricted contexts
     }
+    emitAccessToken(accessToken);
+  },
+  setTokens: (accessToken: string, _refreshToken?: string) => {
+    tokenStorage.setAccessToken(accessToken);
   },
   clear: () => {
-    sessionStorage.removeItem(ACCESS_TOKEN_KEY);
-    sessionStorage.removeItem(REFRESH_TOKEN_KEY);
-    sessionStorage.removeItem(USER_KEY);
+    inMemoryAccessToken = null;
+    try {
+      sessionStorage.removeItem(ACCESS_TOKEN_KEY);
+      sessionStorage.removeItem(USER_KEY);
+    } catch {
+      // Ignore storage access errors in restricted contexts
+    }
+    emitAccessToken(null);
+  },
+  subscribe: (listener: TokenListener): (() => void) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
   },
 };
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
+  withCredentials: true,
   headers: {
     "Content-Type": "application/json",
   },
@@ -60,27 +100,25 @@ apiClient.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
     const originalRequest = error.config as
-      | (InternalAxiosRequestConfig & { _retry?: boolean })
+      | (InternalAxiosRequestConfig & {
+          _retry?: boolean;
+          _skipAuthRefresh?: boolean;
+        })
       | undefined;
 
     const isAuthRoute =
       originalRequest?.url?.includes("/auth/login") ||
       originalRequest?.url?.includes("/auth/register") ||
-      originalRequest?.url?.includes("/auth/refresh");
+      originalRequest?.url?.includes("/auth/refresh") ||
+      originalRequest?.url?.includes("/auth/logout");
 
     if (
       error.response?.status === 401 &&
       originalRequest &&
       !originalRequest._retry &&
+      !originalRequest._skipAuthRefresh &&
       !isAuthRoute
     ) {
-      const refreshToken = tokenStorage.getRefreshToken();
-      if (!refreshToken) {
-        tokenStorage.clear();
-        notifyAuthExpired();
-        return Promise.reject(error);
-      }
-
       if (isRefreshing) {
         return new Promise((resolve, reject) => {
           pendingQueue.push((newToken) => {
@@ -100,12 +138,12 @@ apiClient.interceptors.response.use(
       try {
         const refreshResponse = await axios.post<TokenRefreshResponse>(
           `${API_BASE_URL}/auth/refresh`,
-          { refreshToken }
+          undefined,
+          { withCredentials: true }
         );
-        const { accessToken: nextAccessToken, refreshToken: nextRefreshToken } =
-          refreshResponse.data;
+        const nextAccessToken = refreshResponse.data.accessToken;
 
-        tokenStorage.setTokens(nextAccessToken, nextRefreshToken);
+        tokenStorage.setAccessToken(nextAccessToken);
         resolveQueue(nextAccessToken);
 
         originalRequest.headers.Authorization = `Bearer ${nextAccessToken}`;
