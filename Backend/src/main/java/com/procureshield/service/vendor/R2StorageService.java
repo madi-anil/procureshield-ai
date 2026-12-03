@@ -4,6 +4,8 @@ import com.procureshield.config.R2StorageProperties;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import software.amazon.awssdk.core.ResponseBytes;
@@ -17,6 +19,9 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PresignedGetObjectRequest;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -36,6 +41,9 @@ public class R2StorageService {
     private static final long MAX_PDF_BYTES = 10L * 1024 * 1024;   // 10 MB
     private static final long MAX_LOGO_BYTES = 2L * 1024 * 1024;   // 2 MB
     private static final Set<String> ALLOWED_LOGO_TYPES = Set.of("image/png", "image/jpeg");
+    private static final byte[] PNG_MAGIC = new byte[]{
+            (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A
+    };
     private static final Duration PRESIGNED_TTL = Duration.ofMinutes(15);
     private static final String LOCAL_KEY_PREFIX = "local://";
 
@@ -67,9 +75,7 @@ public class R2StorageService {
             throw new IllegalStateException("Failed to read uploaded PDF bytes.", ex);
         }
 
-        if (!hasPdfMagicHeader(bytes)) {
-            throw new IllegalArgumentException("Invalid file format: file must be a valid PDF.");
-        }
+        validatePdfBytes(bytes);
 
         String sanitizedType = docType == null
                 ? "sla"
@@ -88,6 +94,7 @@ public class R2StorageService {
                     .bucket(r2Properties.getBucketName())
                     .key(objectKey)
                     .contentType("application/pdf")
+                    .contentDisposition("attachment")
                     .build();
 
             s3Client.putObject(request, RequestBody.fromBytes(bytes));
@@ -120,7 +127,10 @@ public class R2StorageService {
             throw new IllegalStateException("Failed to read uploaded logo bytes.", ex);
         }
 
-        String ext = "image/png".equalsIgnoreCase(contentType) ? "png" : "jpg";
+        String normalizedType = contentType.toLowerCase(Locale.ROOT);
+        validateLogoBytes(bytes, normalizedType);
+
+        String ext = "image/png".equals(normalizedType) ? "png" : "jpg";
         String objectKey = String.format("products/%d/logo-%s.%s", productId, UUID.randomUUID(), ext);
 
         if (!isR2Configured()) {
@@ -131,7 +141,8 @@ public class R2StorageService {
             PutObjectRequest request = PutObjectRequest.builder()
                     .bucket(r2Properties.getBucketName())
                     .key(objectKey)
-                    .contentType(contentType)
+                    .contentType(normalizedType)
+                    .contentDisposition("attachment")
                     .build();
 
             s3Client.putObject(request, RequestBody.fromBytes(bytes));
@@ -170,8 +181,8 @@ public class R2StorageService {
 
     public PresignedUrlResult generatePresignedGetUrl(String objectKey) {
         if (objectKey != null && objectKey.startsWith(LOCAL_KEY_PREFIX)) {
-            Path target = resolveLocalPath(objectKey);
-            return new PresignedUrlResult(target.toUri().toString(), Instant.now().plus(PRESIGNED_TTL));
+            resolveLocalPath(objectKey);
+            return new PresignedUrlResult("/api/v1/products/assets/local-fallback", Instant.now().plus(PRESIGNED_TTL));
         }
 
         if (!isR2Configured()) {
@@ -192,6 +203,54 @@ public class R2StorageService {
         return new PresignedUrlResult(presigned.url().toString(), Instant.now().plus(PRESIGNED_TTL));
     }
 
+    private void validatePdfBytes(byte[] bytes) {
+        if (!hasPdfMagicHeader(bytes)) {
+            throw new IllegalArgumentException("Invalid file format: file must be a valid PDF.");
+        }
+        try (PDDocument document = Loader.loadPDF(bytes)) {
+            if (document.isEncrypted()) {
+                throw new IllegalArgumentException("Encrypted PDFs are not supported for compliance upload.");
+            }
+        } catch (IOException ex) {
+            throw new IllegalArgumentException("Invalid or corrupted PDF file.", ex);
+        }
+    }
+
+    private void validateLogoBytes(byte[] bytes, String contentType) {
+        boolean headerValid = "image/png".equals(contentType) ? hasPngMagicHeader(bytes) : hasJpegMagicHeader(bytes);
+        if (!headerValid) {
+            throw new IllegalArgumentException("Invalid image signature: file content does not match declared image type.");
+        }
+
+        try {
+            BufferedImage image = ImageIO.read(new ByteArrayInputStream(bytes));
+            if (image == null || image.getWidth() <= 0 || image.getHeight() <= 0) {
+                throw new IllegalArgumentException("Invalid or corrupted image content.");
+            }
+        } catch (IOException ex) {
+            throw new IllegalArgumentException("Unable to decode image content.", ex);
+        }
+    }
+
+    private boolean hasPngMagicHeader(byte[] bytes) {
+        if (bytes.length < PNG_MAGIC.length) {
+            return false;
+        }
+        for (int i = 0; i < PNG_MAGIC.length; i++) {
+            if (bytes[i] != PNG_MAGIC[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean hasJpegMagicHeader(byte[] bytes) {
+        return bytes.length >= 3
+                && (bytes[0] & 0xFF) == 0xFF
+                && (bytes[1] & 0xFF) == 0xD8
+                && (bytes[2] & 0xFF) == 0xFF;
+    }
+
     private boolean isR2Configured() {
         return hasText(r2Properties.getAccessKey())
                 && hasText(r2Properties.getSecretKey())
@@ -204,7 +263,7 @@ public class R2StorageService {
             return false;
         }
         String lower = value.trim().toLowerCase(Locale.ROOT);
-        return !lower.contains("your-") && !lower.contains("placeholder") && !lower.contains("changeme");
+        return !lower.contains("your-") && !lower.contains("placeholder") && !lower.contains("change-me");
     }
 
     private String writeLocalFallback(String objectKey, byte[] bytes) {
@@ -236,12 +295,18 @@ public class R2StorageService {
     }
 
     private Path resolveLocalPath(String keyWithOrWithoutPrefix) {
+        Path root = this.localFallbackRoot;
+        if (root == null) {
+            root = Paths.get(System.getProperty("java.io.tmpdir"), "procureshield-local-storage")
+                    .toAbsolutePath()
+                    .normalize();
+        }
         String stripped = keyWithOrWithoutPrefix.startsWith(LOCAL_KEY_PREFIX)
                 ? keyWithOrWithoutPrefix.substring(LOCAL_KEY_PREFIX.length())
                 : keyWithOrWithoutPrefix;
         String normalizedRelative = stripped.replace('\\', '/').replaceAll("^/+", "");
-        Path resolved = localFallbackRoot.resolve(normalizedRelative).normalize();
-        if (!resolved.startsWith(localFallbackRoot)) {
+        Path resolved = root.resolve(normalizedRelative).normalize();
+        if (!resolved.startsWith(root)) {
             throw new IllegalArgumentException("Invalid storage key path.");
         }
         return resolved;

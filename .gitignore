@@ -1,15 +1,23 @@
-target/
-build/
-dist/
-node_modules/
+# IDE & OS
 .idea/
 **/.idea/
 *.iml
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Secrets & Logs
 .env
 .env.*
 !.env.example
 *.pem
 *.log
+
+# Build Outputs
+target/
+Backend/target/
+build/
+dist/
+frontend/dist/
+node_modules/
+frontend/node_modules/
