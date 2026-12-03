@@ -2,6 +2,7 @@ package com.procureshield.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.procureshield.exception.ErrorResponseDto;
+import com.procureshield.security.AuthRateLimitFilter;
 import com.procureshield.security.JwtAuthenticationFilter;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -33,10 +34,11 @@ import java.util.List;
 @RequiredArgsConstructor
 public class SecurityConfig {
 
+    private final AuthRateLimitFilter authRateLimitFilter;
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final ObjectMapper objectMapper;
 
-    @Value("${procureshield.cors.allowed-origins:http://localhost:5173}")
+    @Value("${procureshield.cors.allowed-origins}")
     private String allowedOriginsRaw;
 
     @Bean
@@ -51,12 +53,15 @@ public class SecurityConfig {
                 .filter(s -> !s.isEmpty())
                 .toList();
 
-        if (origins.contains("*")) {
+        if (origins.isEmpty()) {
+            throw new IllegalStateException("At least one explicit origin must be configured in procureshield.cors.allowed-origins");
+        }
+        if (origins.stream().anyMatch(origin -> origin.contains("*"))) {
             throw new IllegalStateException("Wildcard '*' is not allowed in procureshield.cors.allowed-origins when credentials are enabled");
         }
 
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(origins.isEmpty() ? List.of("http://localhost:5173") : origins);
+        config.setAllowedOrigins(origins);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "X-Requested-With"));
         config.setExposedHeaders(List.of("Authorization"));
@@ -107,6 +112,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/departments/public").permitAll()
                         .anyRequest().authenticated()
                 )
+                .addFilterBefore(authRateLimitFilter, JwtAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
