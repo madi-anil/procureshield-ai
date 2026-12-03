@@ -50,6 +50,15 @@ public class JwtTokenProvider {
         }
     }
 
+    public String extractEmailIfValid(String token) {
+        try {
+            Claims claims = parseClaims(token);
+            return claims.getSubject();
+        } catch (JwtException | IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
     public String extractEmail(String token) {
         return parseClaims(token).getSubject();
     }

@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -44,7 +45,7 @@ public class PaymentService {
             throw new AccessDeniedException("Only a Procurement Admin can settle purchase orders.");
         }
 
-        PurchaseOrder order = purchaseOrderRepository.findById(poId)
+        PurchaseOrder order = purchaseOrderRepository.findByIdForUpdate(poId)
                 .orElseThrow(() -> new ResourceNotFoundException("Purchase order not found with id: " + poId));
 
         if (Objects.equals(order.getRequester().getId(), actor.getId())) {
@@ -127,7 +128,8 @@ public class PaymentService {
     }
 
     private User getUserByEmail(String email) {
-        return userRepository.findByEmail(email.toLowerCase())
-                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + email));
+        String normalized = email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+        return userRepository.findByEmail(normalized)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + normalized));
     }
 }

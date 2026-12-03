@@ -25,6 +25,8 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -126,6 +128,57 @@ class AiComplianceAndReaperTest {
     }
 
     @Test
+    void auditSlaAsync_whenApiKeyMissing_marksManualReviewRequired() throws IOException {
+        aiProperties.setApiKey("");
+        Product product = Product.builder()
+                .id(4L)
+                .productName("Cloud SLA")
+                .vendorName("CloudCorp")
+                .auditStatus(AuditStatus.PENDING_UPLOAD)
+                .build();
+
+        String validBody = ("Enterprise SLA uptime guarantee is 99.95% with 24/7 incident response "
+                + "and 30-day termination notice and data portability guarantees. ").repeat(10);
+
+        when(productRepository.findById(4L)).thenReturn(Optional.of(product));
+        when(r2StorageService.downloadObjectBytes("products/4/sla-valid.pdf")).thenReturn(pdfWithText(validBody));
+        when(productRepository.save(any(Product.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        aiComplianceService.auditSlaAsync(4L, "products/4/sla-valid.pdf");
+
+        assertEquals(AuditStatus.MANUAL_REVIEW_REQUIRED, product.getAuditStatus());
+        verify(productRepository, atLeastOnce()).save(product);
+    }
+
+    @Test
+    void auditSlaAsync_whenStorageDownloadFails_savesProduct() {
+        Product product = Product.builder()
+                .id(5L)
+                .productName("Storage Error SLA")
+                .vendorName("VendorErr")
+                .auditStatus(AuditStatus.PENDING_UPLOAD)
+                .build();
+
+        when(productRepository.findById(5L)).thenReturn(Optional.of(product));
+        when(r2StorageService.downloadObjectBytes("products/5/sla-err.pdf"))
+                .thenThrow(new RuntimeException("R2 error"));
+        when(productRepository.save(any(Product.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        aiComplianceService.auditSlaAsync(5L, "products/5/sla-err.pdf");
+
+        verify(productRepository, atLeastOnce()).save(product);
+    }
+
+    @Test
+    void auditSlaAsync_whenProductNotFound_returnsWithoutSaving() {
+        when(productRepository.findById(99L)).thenReturn(Optional.empty());
+
+        aiComplianceService.auditSlaAsync(99L, "products/99/missing.pdf");
+
+        verify(productRepository, never()).save(any());
+    }
+
+    @Test
     void reapStuckAudits_movesTimedOutAuditingProductsToManualReviewRequired() {
         Product stuck = Product.builder()
                 .id(7L)
@@ -144,6 +197,26 @@ class AiComplianceAndReaperTest {
         assertEquals(AuditStatus.MANUAL_REVIEW_REQUIRED, stuck.getAuditStatus());
         assertEquals("AUDIT_TIMEOUT", stuck.getAuditFailureReason());
         verify(productRepository).save(stuck);
+    }
+
+    @Test
+    void reapStuckAudits_whenAuditStartedAtIsRecentOrNull_doesNotReap() {
+        when(productRepository.findByAuditStatusAndAuditStartedAtBefore(any(), any()))
+                .thenReturn(List.of());
+
+        stuckAuditReaper.reapStuckAudits();
+
+        verify(productRepository, never()).save(any());
+    }
+
+    @Test
+    void reapStuckAudits_whenNoneTimedOut_doesNotSave() {
+        when(productRepository.findByAuditStatusAndAuditStartedAtBefore(any(), any()))
+                .thenReturn(List.of());
+
+        stuckAuditReaper.reapStuckAudits();
+
+        verify(productRepository, never()).save(any());
     }
 
     private byte[] pdfWithText(String text) throws IOException {

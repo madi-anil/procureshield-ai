@@ -35,8 +35,8 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
-public class PurchaseOrder {
 
+public class PurchaseOrder {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -82,6 +82,12 @@ public class PurchaseOrder {
 
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
+
+    @Column(name = "auditor_recommendation", length = 32)
+    private String auditorRecommendation;
+
+    @Column(name = "auditor_notes", columnDefinition = "TEXT")
+    private String auditorNotes;
 
     @Builder.Default
     @OneToMany(mappedBy = "purchaseOrder", cascade = CascadeType.ALL, orphanRemoval = true)

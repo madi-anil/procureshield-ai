@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -33,6 +34,14 @@ public class CartService {
 
     @Transactional
     public CartSummaryResponseDto addOrUpdateItem(String userEmail, AddCartItemRequestDto request) {
+
+        if (request == null) {
+            throw new IllegalArgumentException("Cart item request must not be null.");
+        }
+        if (request.seats() == null || request.seats() <= 0) {
+            throw new IllegalArgumentException("Seat quantity must be greater than zero.");
+        }
+
         User user = getUserByEmail(userEmail);
 
         Product product = productRepository.findById(request.productId())
@@ -75,8 +84,10 @@ public class CartService {
     }
 
     private User getUserByEmail(String email) {
-        return userRepository.findByEmail(email)
-                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + email));
+        String normalized = email == null ? "" :
+                email.trim().toLowerCase(Locale.ROOT);
+        return userRepository.findByEmail(normalized)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + normalized));
     }
 
     private CartSummaryResponseDto buildCartSummary(User user) {
@@ -86,7 +97,7 @@ public class CartService {
         int totalSeats = 0;
         BigDecimal estimatedTotal = BigDecimal.ZERO;
         boolean highRiskWarning = false;
-        int highestRiskScore = 0;
+        Integer worstScore = null;
         List<Long> highRiskProductIds = new ArrayList<>();
 
         for (CartItem item : items) {
@@ -100,8 +111,8 @@ public class CartService {
                 highRiskWarning = true;
                 highRiskProductIds.add(product.getId());
             }
-            if (score != null && score > highestRiskScore) {
-                highestRiskScore = score;
+            if (score != null && (worstScore == null || score < worstScore)) {
+                worstScore = score;
             }
 
             totalSeats += item.getSeats();
@@ -123,6 +134,8 @@ public class CartService {
                     isHighRisk
             ));
         }
+
+        int highestRiskScore = worstScore != null ? worstScore : 0;
 
         Long departmentId = user.getDepartmentId();
         String departmentName = null;

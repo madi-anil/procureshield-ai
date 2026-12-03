@@ -8,6 +8,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -73,6 +75,19 @@ public final class ProductDtos {
             Integer renewalNoticeDays,
 
             Boolean isActive
+    ) {
+    }
+
+    public record ManualAuditRequestDto(
+            @NotNull(message = "Risk score is required")
+            @Min(value = 1, message = "Risk score must be between 1 and 100")
+            @Max(value = 100, message = "Risk score must be between 1 and 100")
+            Integer aiRiskScore,
+
+            @NotBlank(message = "Legal review notes are required")
+            String legalReviewNotes,
+
+            boolean markReady
     ) {
     }
 

@@ -167,13 +167,18 @@ class NotificationServiceTest {
                 .contractEndDate(today.plusDays(15))
                 .build();
 
+        List<LocalDate> targetDates = List.of(
+                today.plusDays(60),
+                today.plusDays(30),
+                today.plusDays(15)
+        );
+
         when(userRepository.findByRole(UserRole.ROLE_PROCUREMENT_ADMIN)).thenReturn(List.of(admin));
-        when(purchaseOrderRepository.findAllByOrderByCreatedAtDesc())
-                .thenReturn(List.of(in30Days, in45Days, rejectedIn15Days));
+        when(purchaseOrderRepository.findRenewalCandidates(targetDates))
+                .thenReturn(List.of(in30Days, rejectedIn15Days));
         when(notificationRepository.save(any(Notification.class))).thenAnswer(inv -> inv.getArgument(0));
 
         notificationService.checkContractRenewalWindows();
-
         verify(notificationRepository, times(1)).save(any(Notification.class));
         verify(notificationRepository, never()).save(argThatHasPo("PO-2026-0502"));
     }

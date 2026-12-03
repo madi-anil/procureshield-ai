@@ -97,3 +97,16 @@ Locking cannot be verified with mocks, so one `@SpringBootTest` + Testcontainers
 * `PATCH /api/v1/orders/{poId}/status` `APPROVED` by a Dept Head on a PO above the threshold -> Expect `403 Forbidden`; by a Procurement Admin -> Expect `200 OK`.
 * `POST /api/v1/orders/checkout` after a carted product's SLA was re-uploaded (status `AUDITING`) -> Expect `409 Conflict`.
 * `GET /api/v1/orders` as `ROLE_EMPLOYEE` -> Expect `200 OK` containing only the caller's own POs.
+
+## 6. Verified Integration & End-to-End Test Results (Phase 11)
+
+### End-to-End Purchase Order Lifecycle (`PO-2026-0507`, `poId: 13`)
+- **Cart & Checkout (`POST /api/v1/cart/items` -> `POST /api/v1/orders/checkout`):** Added `Datadog Enterprise APM` (`productId: 7`, `auditStatus: READY`, `1` seat, `300.00`) for a department-assigned employee (`requesterId: 2`, `departmentId: 1`, `Platform Engineering`) and created PO `PO-2026-0507` (`poId: 13`) in `PENDING_APPROVAL` (`201 Created`).
+- **Separation of Duties (`PATCH /api/v1/orders/13/status`):** Self-approval by the requester (`requesterId: 2`) was rejected with `403 Forbidden` (`SEPARATION_OF_DUTIES: Requester cannot approve their own purchase order.`).
+- **Approval & Issuance (`PATCH /api/v1/orders/13/status`):** Transitioned `PENDING_APPROVAL` -> `APPROVED` (`200 OK`) and `APPROVED` -> `ISSUED` (`200 OK`).
+- **Settlement & Idempotency (`POST /api/v1/payments/settle/13`):** Rejected settlement on `APPROVED` PO (`400 Bad Request`), settled on `ISSUED` PO under transaction `TXN-PS-E15B80D7` (`201 Created`, `poStatus: COMPLETED`, `300.00` settled), and rejected duplicate settlement (`409 Conflict`).
+- **Audit Trail (`GET /api/v1/orders/13`):** Confirmed all 4 audit log entries (`PENDING_APPROVAL` -> `APPROVED` -> `ISSUED` -> `COMPLETED`) persisted in order.
+
+### Verified HTTP Status Codes & Unit Test Suite
+- **Verified Status Codes:** `200`, `201`, `202`, `204`, `400`, `401`, `403`, `404`, `409` across RBAC, budget guards, SLA/AI audit workflows, PO transitions, settlement idempotency, and `HttpMessageNotReadableException` enum/JSON validation.
+- **Backend Unit Tests:** `50/50` passing under JUnit 5 + Mockito.

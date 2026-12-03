@@ -2,6 +2,7 @@ package com.procureshield.service.vendor;
 
 import com.procureshield.dto.ProductDtos.AssetUploadResponseDto;
 import com.procureshield.dto.ProductDtos.CreateProductRequestDto;
+import com.procureshield.dto.ProductDtos.ManualAuditRequestDto;
 import com.procureshield.dto.ProductDtos.ProductResponseDto;
 import com.procureshield.dto.ProductDtos.RiskScorecardResponseDto;
 import com.procureshield.dto.ProductDtos.SlaUploadResponseDto;
@@ -17,9 +18,14 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -59,7 +65,21 @@ public class ProductService {
             String search,
             Pageable pageable
     ) {
-        return productRepository.searchActiveCatalog(category, riskLevel, auditStatus, search, pageable)
+        String normalizedCategory = (category == null || category.isBlank() || "ALL".equalsIgnoreCase(category.trim()))
+                ? null
+                : category.trim().toLowerCase(Locale.ROOT);
+
+        String searchPattern = (search == null || search.isBlank())
+                ? null
+                : "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
+
+        return productRepository.searchActiveCatalog(
+                        normalizedCategory,
+                        riskLevel,
+                        auditStatus,
+                        searchPattern,
+                        pageable
+                )
                 .map(this::toResponseDto);
     }
 
@@ -116,7 +136,7 @@ public class ProductService {
         product.setAuditFailureReason(null);
         productRepository.save(product);
 
-        aiComplianceService.auditSlaAsync(productId, r2Key);
+        triggerAuditAfterCommit(productId, r2Key);
 
         return new SlaUploadResponseDto(
                 productId,
@@ -188,7 +208,7 @@ public class ProductService {
         product.setAuditFailureReason(null);
         productRepository.save(product);
 
-        aiComplianceService.auditSlaAsync(productId, product.getSlaPdfR2Key());
+        triggerAuditAfterCommit(productId, product.getSlaPdfR2Key());
 
         return new SlaUploadResponseDto(
                 productId,
@@ -196,6 +216,41 @@ public class ProductService {
                 product.getSlaPdfR2Key(),
                 "AI SLA risk audit re-queued successfully."
         );
+    }
+
+    @Transactional
+    public RiskScorecardResponseDto manualAudit(Long productId, ManualAuditRequestDto request) {
+        Product product = productRepository.findById(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found: " + productId));
+
+        int score = request.aiRiskScore();
+        RiskLevel level = RiskLevel.fromScore(score);
+        String summary = (request.legalReviewNotes() == null || request.legalReviewNotes().isBlank())
+                ? "Manual audit completed."
+                : request.legalReviewNotes().trim();
+
+        Map<String, Object> scorecard = new LinkedHashMap<>();
+        if (product.getAiRiskScorecard() != null) {
+            scorecard.putAll(product.getAiRiskScorecard());
+        }
+        scorecard.put("overallScore", score);
+        scorecard.put("riskLevel", level.name());
+        scorecard.put("auditorSummary", summary);
+        scorecard.put("manualReviewCompleted", true);
+
+        product.setAiRiskScore(score);
+        product.setAiRiskLevel(level);
+        product.setAiRiskScorecard(scorecard);
+        product.setAuditFailureReason(null);
+        product.setAuditStatus(request.markReady() ? AuditStatus.READY : AuditStatus.MANUAL_REVIEW_REQUIRED);
+
+        Product saved = productRepository.save(product);
+        return getRiskScorecard(saved.getId());
+    }
+
+    @Transactional(readOnly = true)
+    public List<String> getCategories() {
+        return productRepository.findDistinctActiveCategories();
     }
 
     private ProductResponseDto toResponseDto(Product product) {
@@ -218,5 +273,18 @@ public class ProductService {
                 product.getIsActive(),
                 product.getCreatedAt()
         );
+    }
+
+    private void triggerAuditAfterCommit(Long productId, String r2Key) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    aiComplianceService.auditSlaAsync(productId, r2Key);
+                }
+            });
+        } else {
+            aiComplianceService.auditSlaAsync(productId, r2Key);
+        }
     }
 }

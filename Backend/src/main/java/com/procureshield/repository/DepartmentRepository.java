@@ -16,4 +16,6 @@ public interface DepartmentRepository extends JpaRepository<Department, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT d FROM Department d WHERE d.id = :id")
     Optional<Department> findByIdWithPessimisticLock(@Param("id") Long id);
+
+    Optional<Department> findByNameIgnoreCase(String name);
 }

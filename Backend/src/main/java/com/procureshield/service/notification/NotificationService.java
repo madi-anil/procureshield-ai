@@ -1,6 +1,5 @@
 package com.procureshield.service.notification;
 
-import com.procureshield.service.notification.NotificationService;
 import com.procureshield.dto.NotificationDtos.NotificationResponseDto;
 import com.procureshield.entity.Notification;
 import com.procureshield.entity.PurchaseOrder;
@@ -17,11 +16,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
-import java.util.Set;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -29,7 +27,9 @@ import java.util.Set;
 @Transactional(readOnly = true)
 public class NotificationService {
 
-    private static final Set<Long> RENEWAL_WINDOW_DAYS = Set.of(60L, 30L, 15L);
+    private static final long RENEWAL_WINDOW_60_DAYS = 60L;
+    private static final long RENEWAL_WINDOW_30_DAYS = 30L;
+    private static final long RENEWAL_WINDOW_15_DAYS = 15L;
 
     private final NotificationRepository notificationRepository;
     private final UserRepository userRepository;
@@ -90,34 +90,39 @@ public class NotificationService {
             return;
         }
 
-        List<PurchaseOrder> activeOrders = purchaseOrderRepository.findAllByOrderByCreatedAtDesc();
-        for (PurchaseOrder order : activeOrders) {
+        List<LocalDate> targetDates = List.of(
+                today.plusDays(RENEWAL_WINDOW_60_DAYS),
+                today.plusDays(RENEWAL_WINDOW_30_DAYS),
+                today.plusDays(RENEWAL_WINDOW_15_DAYS)
+        );
+
+        List<PurchaseOrder> candidates = purchaseOrderRepository.findRenewalCandidates(targetDates);
+        for (PurchaseOrder order : candidates) {
             if (order.getContractEndDate() == null || order.getStatus() == PurchaseOrderStatus.REJECTED) {
                 continue;
             }
             long daysRemaining = ChronoUnit.DAYS.between(today, order.getContractEndDate());
-            if (RENEWAL_WINDOW_DAYS.contains(daysRemaining)) {
-                String title = "SLA Renewal Notice (" + daysRemaining + " Days): " + order.getPoNumber();
-                String message = "Contract for " + order.getPoNumber() + " ends on " + order.getContractEndDate()
-                        + " (" + daysRemaining + " days remaining).";
+            String title = "SLA Renewal Notice (" + daysRemaining + " Days): " + order.getPoNumber();
+            String message = "Contract for " + order.getPoNumber() + " ends on " + order.getContractEndDate()
+                    + " (" + daysRemaining + " days remaining).";
 
-                for (User admin : admins) {
-                    notificationRepository.save(Notification.builder()
-                            .recipient(admin)
-                            .title(title)
-                            .message(message)
-                            .notificationType("SLA_RENEWAL_ALERT")
-                            .isRead(false)
-                            .build());
-                }
-                log.info("Dispatched {}-day SLA renewal alerts for poNumber={}", daysRemaining, order.getPoNumber());
+            for (User admin : admins) {
+                notificationRepository.save(Notification.builder()
+                        .recipient(admin)
+                        .title(title)
+                        .message(message)
+                        .notificationType("SLA_RENEWAL_ALERT")
+                        .isRead(false)
+                        .build());
             }
+            log.info("Dispatched {}-day SLA renewal alerts for poNumber={}", daysRemaining, order.getPoNumber());
         }
     }
 
     private User getUserByEmail(String email) {
-        return userRepository.findByEmail(email.toLowerCase())
-                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + email));
+        String normalized = email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+        return userRepository.findByEmail(normalized)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + normalized));
     }
 
     private NotificationResponseDto toDto(Notification notification) {

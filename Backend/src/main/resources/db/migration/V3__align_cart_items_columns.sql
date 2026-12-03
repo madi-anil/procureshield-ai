@@ -1,0 +1,3 @@
+ALTER TABLE cart_items RENAME COLUMN seat_quantity TO seats;
+ALTER TABLE cart_items RENAME COLUMN added_at TO created_at;
+ALTER TABLE cart_items ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;

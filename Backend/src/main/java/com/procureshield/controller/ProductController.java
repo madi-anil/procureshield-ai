@@ -2,6 +2,7 @@ package com.procureshield.controller;
 
 import com.procureshield.dto.ProductDtos.AssetUploadResponseDto;
 import com.procureshield.dto.ProductDtos.CreateProductRequestDto;
+import com.procureshield.dto.ProductDtos.ManualAuditRequestDto;
 import com.procureshield.dto.ProductDtos.ProductResponseDto;
 import com.procureshield.dto.ProductDtos.RiskScorecardResponseDto;
 import com.procureshield.dto.ProductDtos.SlaUploadResponseDto;
@@ -20,6 +21,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -28,6 +30,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/products")
@@ -55,6 +59,12 @@ public class ProductController {
         return ResponseEntity.ok(productService.listProducts(category, riskLevel, auditStatus, search, pageable));
     }
 
+    @GetMapping("/categories")
+    @Operation(summary = "List distinct active product categories")
+    public ResponseEntity<List<String>> getCategories() {
+        return ResponseEntity.ok(productService.getCategories());
+    }
+
     @GetMapping("/{id}")
     @Operation(summary = "Get a SaaS catalog product by ID")
     public ResponseEntity<ProductResponseDto> getProduct(@PathVariable Long id) {
@@ -80,7 +90,7 @@ public class ProductController {
     }
 
     @PostMapping(value = "/{id}/upload-sla", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasRole('PROCUREMENT_ADMIN')")
+    @PreAuthorize("hasAnyRole('AUDITOR', 'PROCUREMENT_ADMIN')")
     @Operation(summary = "Upload vendor SLA PDF to R2 and trigger async AI compliance audit")
     public ResponseEntity<SlaUploadResponseDto> uploadSla(
             @PathVariable Long id,
@@ -107,9 +117,19 @@ public class ProductController {
     }
 
     @PostMapping("/{id}/retry-audit")
-    @PreAuthorize("hasRole('PROCUREMENT_ADMIN')")
+    @PreAuthorize("hasAnyRole('AUDITOR', 'PROCUREMENT_ADMIN')")
     @Operation(summary = "Retry failed or manual-review AI SLA compliance audit")
     public ResponseEntity<SlaUploadResponseDto> retryAudit(@PathVariable Long id) {
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(productService.retryAudit(id));
+    }
+
+    @PatchMapping("/{id}/manual-audit")
+    @PreAuthorize("hasAnyRole('AUDITOR', 'PROCUREMENT_ADMIN')")
+    @Operation(summary = "Complete manual legal/compliance review and verify risk score")
+    public ResponseEntity<RiskScorecardResponseDto> manualAudit(
+            @PathVariable Long id,
+            @Valid @RequestBody ManualAuditRequestDto request
+    ) {
+        return ResponseEntity.ok(productService.manualAudit(id, request));
     }
 }

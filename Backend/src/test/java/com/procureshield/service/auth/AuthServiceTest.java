@@ -1,16 +1,16 @@
 package com.procureshield.service.auth;
 
-import com.procureshield.dto.AuthTokenResponseDto;
 import com.procureshield.dto.LoginRequestDto;
 import com.procureshield.dto.RefreshTokenRequestDto;
 import com.procureshield.dto.RegisterRequestDto;
 import com.procureshield.dto.RegisterResponseDto;
-import com.procureshield.dto.TokenRefreshResponseDto;
 import com.procureshield.entity.RefreshToken;
 import com.procureshield.entity.User;
 import com.procureshield.entity.UserRole;
 import com.procureshield.exception.DuplicateResourceException;
 import com.procureshield.exception.InvalidTokenException;
+import com.procureshield.exception.ResourceNotFoundException;
+import com.procureshield.repository.DepartmentRepository;
 import com.procureshield.repository.RefreshTokenRepository;
 import com.procureshield.repository.UserRepository;
 import com.procureshield.security.JwtTokenProvider;
@@ -23,16 +23,24 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.LocalDateTime;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -41,6 +49,9 @@ class AuthServiceTest {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private DepartmentRepository departmentRepository;
 
     @Mock
     private RefreshTokenRepository refreshTokenRepository;
@@ -56,128 +67,216 @@ class AuthServiceTest {
 
     @BeforeEach
     void setUp() {
-        ReflectionTestUtils.setField(authService, "refreshTokenExpirationMs", 604800000L);
+        ReflectionTestUtils.setField(authService, "allowedEmailDomainsRaw", "procureshield.com,example.com");
+        ReflectionTestUtils.setField(authService, "requireAdminApproval", false);
+        ReflectionTestUtils.setField(
+                authService,
+                "blockedEmailDomains",
+                List.of("gmail.com", "yahoo.com", "outlook.com", "hotmail.com")
+        );
+        ReflectionTestUtils.setField(authService, "refreshTokenExpirationMs", 604_800_000L);
     }
 
     @Test
     void shouldRegisterUserWithEmployeeRoleWhenRequestIsValid() {
         RegisterRequestDto request = new RegisterRequestDto(
-                "Alice.User@Company.com",
-                "Secret@123",
-                "Alice User",
+                "Alex.Doe@ProcureShield.com",
+                "StrongPass123!",
+                "Alex Doe",
                 1L
         );
 
-        when(userRepository.existsByEmail("alice.user@company.com")).thenReturn(false);
-        when(passwordEncoder.encode("Secret@123")).thenReturn("$2a$12$hashedPassword");
+        when(departmentRepository.existsById(1L)).thenReturn(true);
+        when(userRepository.existsByEmail("alex.doe@procureshield.com")).thenReturn(false);
+        when(passwordEncoder.encode("StrongPass123!")).thenReturn("$2a$12$encodedHash");
         when(userRepository.save(any(User.class))).thenAnswer(invocation -> {
             User u = invocation.getArgument(0);
-            u.setId(10L);
+            u.setId(42L);
             u.setCreatedAt(LocalDateTime.now());
             return u;
         });
 
         RegisterResponseDto response = authService.register(request);
 
-        assertEquals(10L, response.userId());
-        assertEquals("alice.user@company.com", response.email());
+        assertEquals(42L, response.userId());
+        assertEquals("alex.doe@procureshield.com", response.email());
+        assertEquals("Alex Doe", response.fullName());
         assertEquals(UserRole.ROLE_EMPLOYEE, response.role());
         assertTrue(response.isActive());
-        verify(userRepository).save(any(User.class));
     }
 
     @Test
     void shouldThrowDuplicateExceptionWhenEmailAlreadyExists() {
         RegisterRequestDto request = new RegisterRequestDto(
-                "Alice.User@Company.com",
-                "Secret@123",
-                "Alice User",
+                "existing@procureshield.com",
+                "StrongPass123!",
+                "Existing User",
                 1L
         );
 
-        when(userRepository.existsByEmail("alice.user@company.com")).thenReturn(true);
+        when(departmentRepository.existsById(1L)).thenReturn(true);
+        when(userRepository.existsByEmail("existing@procureshield.com")).thenReturn(true);
 
         assertThrows(DuplicateResourceException.class, () -> authService.register(request));
         verify(userRepository, never()).save(any());
     }
 
     @Test
-    void shouldLoginSuccessfullyWhenCredentialsAreValid() {
+    void shouldThrowNotFoundWhenDepartmentDoesNotExistOnRegister() {
+        RegisterRequestDto request = new RegisterRequestDto(
+                "user@procureshield.com",
+                "StrongPass123!",
+                "User",
+                999L
+        );
+
+        when(departmentRepository.existsById(999L)).thenReturn(false);
+
+        assertThrows(ResourceNotFoundException.class, () -> authService.register(request));
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldRejectBlockedPersonalEmailDomainOnRegister() {
+        RegisterRequestDto request = new RegisterRequestDto(
+                "user@gmail.com",
+                "StrongPass123!",
+                "User",
+                1L
+        );
+
+        assertThrows(IllegalArgumentException.class, () -> authService.register(request));
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldLoginSuccessfullyWhenCredentialsAreValidAndResetLockoutState() {
         User user = User.builder()
                 .id(10L)
-                .email("alice@company.com")
-                .passwordHash("$2a$12$hashedPassword")
-                .fullName("Alice User")
-                .departmentId(1L)
+                .email("buyer@procureshield.com")
+                .passwordHash("$2a$12$storedHash")
+                .fullName("Buyer One")
                 .role(UserRole.ROLE_EMPLOYEE)
+                .departmentId(1L)
                 .isActive(true)
+                .failedLoginAttempts(3)
+                .lockedUntil(null)
                 .build();
 
-        when(userRepository.findByEmail("alice@company.com")).thenReturn(Optional.of(user));
-        when(passwordEncoder.matches("Secret@123", "$2a$12$hashedPassword")).thenReturn(true);
+        when(userRepository.findByEmail("buyer@procureshield.com")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("CorrectPass123!", "$2a$12$storedHash")).thenReturn(true);
         when(jwtTokenProvider.generateAccessToken(user)).thenReturn("jwt-access-token");
         when(jwtTokenProvider.getAccessTokenExpirationSeconds()).thenReturn(900L);
         when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        AuthTokenResponseDto response = authService.login(
-                new LoginRequestDto("ALICE@COMPANY.COM", "Secret@123")
+        AuthService.LoginSession session = authService.loginWithRefreshCookie(
+                new LoginRequestDto("buyer@procureshield.com", "CorrectPass123!")
         );
 
-        assertEquals("Bearer", response.tokenType());
-        assertEquals("jwt-access-token", response.accessToken());
-        assertNotNull(response.refreshToken());
-        assertEquals(900L, response.expiresInSeconds());
-        assertEquals("Alice User", response.user().fullName());
+        assertNotNull(session.response());
+        assertEquals("jwt-access-token", session.response().accessToken());
+        assertNull(session.response().refreshToken());
+        assertNotNull(session.refreshToken());
+        assertEquals(0, user.getFailedLoginAttempts());
+        assertNull(user.getLockedUntil());
+        verify(userRepository, times(1)).save(user);
     }
 
     @Test
-    void shouldRotateRefreshTokenWhenValidAndNotExpired() {
-        RefreshToken existingToken = RefreshToken.builder()
-                .id(55L)
+    void shouldLockAccountAfterFiveFailedLoginsAndThrowUniformAuthException() {
+        User user = User.builder()
+                .id(10L)
+                .email("buyer@procureshield.com")
+                .passwordHash("$2a$12$storedHash")
+                .fullName("Buyer One")
+                .role(UserRole.ROLE_EMPLOYEE)
+                .departmentId(1L)
+                .isActive(true)
+                .failedLoginAttempts(4)
+                .lockedUntil(null)
+                .build();
+
+        when(userRepository.findByEmail("buyer@procureshield.com")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("WrongPass", "$2a$12$storedHash")).thenReturn(false);
+
+        InvalidTokenException ex = assertThrows(
+                InvalidTokenException.class,
+                () -> authService.login(new LoginRequestDto("buyer@procureshield.com", "WrongPass"))
+        );
+
+        assertEquals("Invalid email or password", ex.getMessage());
+        assertEquals(5, user.getFailedLoginAttempts());
+        assertNotNull(user.getLockedUntil());
+        verify(userRepository, times(1)).save(user);
+    }
+
+    @Test
+    void shouldRotateRefreshTokenWhenValidAndNotExpired() throws Exception {
+        String rawToken = "valid-raw-refresh-token";
+        String tokenHash = sha256Hex(rawToken);
+        UUID familyId = UUID.randomUUID();
+
+        RefreshToken storedToken = RefreshToken.builder()
+                .id(77L)
                 .userId(10L)
-                .tokenHash("some-hash")
-                .expiresAt(LocalDateTime.now().plusHours(24))
+                .familyId(familyId)
+                .tokenHash(tokenHash)
+                .expiresAt(LocalDateTime.now().plusHours(2))
                 .revoked(false)
                 .build();
 
         User user = User.builder()
                 .id(10L)
-                .email("alice@company.com")
+                .email("buyer@procureshield.com")
+                .fullName("Buyer One")
                 .role(UserRole.ROLE_EMPLOYEE)
+                .departmentId(1L)
                 .isActive(true)
                 .build();
 
-        when(refreshTokenRepository.findByTokenHash(any())).thenReturn(Optional.of(existingToken));
+        when(refreshTokenRepository.findByTokenHashForUpdate(tokenHash)).thenReturn(Optional.of(storedToken));
         when(userRepository.findById(10L)).thenReturn(Optional.of(user));
-        when(jwtTokenProvider.generateAccessToken(user)).thenReturn("new-jwt-access-token");
+        when(jwtTokenProvider.generateAccessToken(user)).thenReturn("rotated-access-token");
         when(jwtTokenProvider.getAccessTokenExpirationSeconds()).thenReturn(900L);
         when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        TokenRefreshResponseDto response = authService.refresh(
-                new RefreshTokenRequestDto("old-raw-refresh-token")
-        );
+        AuthService.RefreshSession session = authService.refreshWithToken(rawToken);
 
-        assertTrue(existingToken.getRevoked());
-        assertEquals("new-jwt-access-token", response.accessToken());
-        assertNotNull(response.refreshToken());
-        assertNotEquals("old-raw-refresh-token", response.refreshToken());
+        assertTrue(storedToken.getRevoked());
+        assertEquals("rotated-access-token", session.response().accessToken());
+        assertNull(session.response().refreshToken());
+        assertNotNull(session.refreshToken());
+        verify(refreshTokenRepository, times(2)).save(any(RefreshToken.class));
     }
 
     @Test
-    void shouldThrowInvalidTokenExceptionWhenRefreshTokenIsRevoked() {
+    void shouldRevokeTokenFamilyAndThrowWhenRefreshTokenIsReused() throws Exception {
+        String rawToken = "reused-refresh-token";
+        String tokenHash = sha256Hex(rawToken);
+        UUID familyId = UUID.randomUUID();
+
         RefreshToken revokedToken = RefreshToken.builder()
-                .id(55L)
+                .id(88L)
                 .userId(10L)
-                .tokenHash("revoked-hash")
-                .expiresAt(LocalDateTime.now().plusHours(24))
+                .familyId(familyId)
+                .tokenHash(tokenHash)
+                .expiresAt(LocalDateTime.now().plusHours(2))
                 .revoked(true)
                 .build();
 
-        when(refreshTokenRepository.findByTokenHash(any())).thenReturn(Optional.of(revokedToken));
+        when(refreshTokenRepository.findByTokenHashForUpdate(tokenHash)).thenReturn(Optional.of(revokedToken));
+        lenient().when(refreshTokenRepository.revokeFamily(eq(familyId))).thenReturn(2);
 
         assertThrows(
                 InvalidTokenException.class,
-                () -> authService.refresh(new RefreshTokenRequestDto("revoked-token"))
+                () -> authService.refresh(new RefreshTokenRequestDto(rawToken))
         );
+        verify(refreshTokenRepository, times(1)).revokeFamily(familyId);
+        verify(jwtTokenProvider, never()).generateAccessToken(any());
+    }
+
+    private String sha256Hex(String value) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
     }
 }
