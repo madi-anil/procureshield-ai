@@ -1,6 +1,5 @@
 package com.procureshield.service.vendor;
 
-import static org.mockito.Mockito.times;
 import com.procureshield.dto.ProductDtos.AssetUploadResponseDto;
 import com.procureshield.dto.ProductDtos.CreateProductRequestDto;
 import com.procureshield.dto.ProductDtos.ProductResponseDto;
@@ -37,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -140,6 +140,33 @@ class ProductServiceTest {
     void getProduct_throwsNotFoundWhenMissing() {
         when(productRepository.findById(999L)).thenReturn(Optional.empty());
         assertThrows(ResourceNotFoundException.class, () -> productService.getProduct(999L));
+    }
+
+    @Test
+    void getProductAndScorecard_onInactiveProduct_returnExpectedDto() {
+        Product inactive = Product.builder()
+                .id(20L)
+                .vendorName("Legacy Corp")
+                .productName("Retired Tool")
+                .category("Security")
+                .pricePerSeat(new BigDecimal("120.00"))
+                .billingCycle("ANNUAL")
+                .renewalNoticeDays(30)
+                .auditStatus(AuditStatus.READY)
+                .aiRiskScore(75)
+                .aiRiskLevel(RiskLevel.LOW)
+                .isActive(false)
+                .build();
+
+        when(productRepository.findById(20L)).thenReturn(Optional.of(inactive));
+
+        ProductResponseDto fetchedProduct = productService.getProduct(20L);
+        assertEquals(20L, fetchedProduct.id());
+        assertFalse(fetchedProduct.isActive());
+
+        RiskScorecardResponseDto fetchedScorecard = productService.getRiskScorecard(20L);
+        assertEquals(20L, fetchedScorecard.productId());
+        assertEquals(AuditStatus.READY, fetchedScorecard.auditStatus());
     }
 
     @Test

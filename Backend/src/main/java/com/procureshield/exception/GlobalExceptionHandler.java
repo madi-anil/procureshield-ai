@@ -184,4 +184,25 @@ public class GlobalExceptionHandler {
         );
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(body);
     }
+
+    @ExceptionHandler(AccountLockedException.class)
+    public ResponseEntity<ErrorResponseDto> handleAccountLocked(
+            AccountLockedException ex, HttpServletRequest request) {
+        return buildError(HttpStatus.LOCKED, ex.getMessage(), request);
+    }
+
+    private ResponseEntity<ErrorResponseDto> buildError(
+            HttpStatus status,
+            String message,
+            HttpServletRequest request
+    ) {
+        ErrorResponseDto body = new ErrorResponseDto(
+                Instant.now(),
+                status.value(),
+                status.name(),
+                message,
+                request.getRequestURI()
+        );
+        return ResponseEntity.status(status).body(body);
+    }
 }
