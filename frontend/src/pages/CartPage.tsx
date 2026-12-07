@@ -63,15 +63,15 @@ function getItemSubtotal(
 function getRiskBadgeClass(score: number | null, riskLevel?: string | null): string {
   const normalized = riskLevel?.toUpperCase();
   if (normalized === "LOW" || (score !== null && score >= 80)) {
-    return "bg-emerald-50 text-emerald-700 border-emerald-200";
+    return "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70";
   }
   if (normalized === "MEDIUM" || (score !== null && score >= 60)) {
-    return "bg-amber-50 text-amber-700 border-amber-200";
+    return "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70";
   }
   if (normalized === "HIGH" || (score !== null && score < 60)) {
-    return "bg-red-50 text-red-700 border-red-200";
+    return "bg-red-50 text-red-700 border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-800/70";
   }
-  return "bg-slate-100 text-slate-600 border-slate-200";
+  return "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700";
 }
 
 function normalizeCart(raw?: BackendCartSummary | CartSummary | null): CartSummary {
@@ -288,10 +288,10 @@ export function CartPage() {
 
   return (
     <AppLayout>
-      <div className="space-y-6">
+      <div className="space-y-6" style={{ color: "var(--ps-text)" }}>
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Requisition Cart</h1>
-          <p className="text-sm text-slate-500">
+          <h1 className="text-2xl font-bold tracking-tight">Requisition Cart</h1>
+          <p className="text-sm mt-0.5" style={{ color: "var(--ps-text-muted)" }}>
             Adjust seat counts, review AI contract risk warnings, and convert your requisition into a Purchase Order.
           </p>
         </div>
@@ -299,25 +299,25 @@ export function CartPage() {
         {toast && (
           <div
             role="status"
-            className={`rounded-xl border p-3.5 flex items-center justify-between gap-3 text-sm ${
+            className={`rounded-xl border p-4 flex items-center justify-between gap-3 text-sm ${
               toast.type === "success"
-                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                : "bg-red-50 border-red-200 text-red-800"
+                ? "bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/50 dark:border-emerald-800/70 dark:text-emerald-200"
+                : "bg-red-50 border-red-200 text-red-800 dark:bg-red-950/50 dark:border-red-800/70 dark:text-red-200"
             }`}
           >
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               {toast.type === "success" ? (
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
               ) : (
-                <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+                <AlertCircle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
               )}
-              <span>{toast.text}</span>
+              <span className="font-medium">{toast.text}</span>
             </div>
             <button
               type="button"
               onClick={() => setToast(null)}
               aria-label="Dismiss notification"
-              className="text-slate-500 hover:text-slate-800 cursor-pointer"
+              className="rounded p-1 opacity-75 hover:opacity-100 transition-colors cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -325,11 +325,11 @@ export function CartPage() {
         )}
 
         {createdOrder && (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900 space-y-1">
+          <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/50 p-4 text-sm text-emerald-900 dark:text-emerald-100 space-y-1">
             <p className="font-semibold">
               Purchase Order {createdOrder.poNumber} submitted ({createdOrder.status})
             </p>
-            <p className="text-xs text-emerald-800">
+            <p className="font-mono text-xs tabular-nums text-emerald-800 dark:text-emerald-200">
               Total Amount: ${Number(createdOrder.totalAmount ?? 0).toLocaleString()}
               {createdOrder.requiresEscalation ? " · Escalation required for approval" : ""}
             </p>
@@ -337,9 +337,11 @@ export function CartPage() {
         )}
 
         {governanceAlerts.length > 0 && (
-          <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-            <div className="font-semibold">Cost &amp; Contract Governance Alerts</div>
-            <ul className="mt-1 list-disc pl-5 space-y-0.5">
+          <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/90 dark:bg-amber-950/40 p-4 text-sm text-amber-900 dark:text-amber-100 space-y-1">
+            <div className="font-semibold text-xs uppercase tracking-wider text-amber-800 dark:text-amber-300">
+              Cost &amp; Contract Governance Alerts
+            </div>
+            <ul className="list-disc pl-5 space-y-0.5 text-xs">
               {governanceAlerts.map((msg, idx) => (
                 <li key={idx}>{msg}</li>
               ))}
@@ -348,8 +350,8 @@ export function CartPage() {
         )}
 
         {hasHighRiskItem && (
-          <div className="rounded-xl border border-rose-300 bg-rose-50 p-4 flex items-start gap-3 text-rose-800">
-            <ShieldAlert className="h-5 w-5 shrink-0 text-rose-600 mt-0.5" />
+          <div className="rounded-xl border border-red-200 dark:border-red-800/70 bg-red-50/90 dark:bg-red-950/45 p-4 flex items-start gap-3 text-red-800 dark:text-red-200">
+            <ShieldAlert className="h-5 w-5 shrink-0 text-red-600 dark:text-red-400 mt-0.5" />
             <div className="text-sm">
               <p className="font-semibold">
                 {cart.warningMessage ||
@@ -357,7 +359,7 @@ export function CartPage() {
                     highRiskCount === 1 ? "" : "s"
                   } in your requisition has an AI Risk Score below 60.`}
               </p>
-              <p className="text-xs text-rose-700 mt-0.5">
+              <p className="text-xs opacity-90 mt-0.5">
                 Your approver will see this AI risk score during Purchase Order review.
               </p>
             </div>
@@ -365,11 +367,11 @@ export function CartPage() {
         )}
 
         {cart.exceedsRemainingBudget && (
-          <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-3 text-amber-900">
-            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 mt-0.5" />
+          <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/90 dark:bg-amber-950/40 p-4 flex items-start gap-3 text-amber-900 dark:text-amber-100">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
             <div className="text-sm">
               <p className="font-semibold">Estimated cost exceeds remaining department budget</p>
-              <p className="text-xs text-amber-800 mt-0.5">
+              <p className="text-xs opacity-90 mt-0.5">
                 Approval may be blocked or delayed unless additional budget is allocated.
               </p>
             </div>
@@ -377,11 +379,11 @@ export function CartPage() {
         )}
 
         {cart.checkoutBlocked && (
-          <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-3 text-amber-900">
-            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 mt-0.5" />
+          <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/90 dark:bg-amber-950/40 p-4 flex items-start gap-3 text-amber-900 dark:text-amber-100">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
             <div className="text-sm">
               <p className="font-semibold">Checkout temporarily blocked</p>
-              <p className="text-xs text-amber-800 mt-0.5">
+              <p className="text-xs opacity-90 mt-0.5">
                 One or more items in your cart is inactive or awaiting a completed SLA audit. Remove or update affected items before checking out.
               </p>
             </div>
@@ -389,8 +391,15 @@ export function CartPage() {
         )}
 
         {loading && (
-          <div className="bg-white rounded-xl border border-slate-200 p-10 flex items-center justify-center gap-2 text-slate-600">
-            <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
+          <div
+            className="rounded-xl border p-10 flex items-center justify-center gap-2.5 text-sm"
+            style={{
+              backgroundColor: "var(--ps-surface)",
+              borderColor: "var(--ps-border)",
+              color: "var(--ps-text-muted)",
+            }}
+          >
+            <Loader2 className="h-5 w-5 animate-spin" style={{ color: "var(--ps-accent-text)" }} />
             <span>Loading requisition cart...</span>
           </div>
         )}
@@ -398,18 +407,30 @@ export function CartPage() {
         {!loading && error && (
           <div
             role="alert"
-            className="rounded-xl border border-red-200 bg-red-50 p-4 flex items-center gap-2.5 text-sm text-red-700"
+            className="rounded-xl border border-red-200 dark:border-red-800/70 bg-red-50 dark:bg-red-950/50 p-4 flex items-center gap-2.5 text-sm text-red-700 dark:text-red-200"
           >
-            <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+            <AlertCircle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
             <span>{error}</span>
           </div>
         )}
 
         {!loading && !error && cart.items.length === 0 && (
-          <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-2">
-            <ShoppingCart className="h-8 w-8 text-slate-400 mx-auto" />
-            <p className="text-sm font-medium text-slate-700">Your requisition cart is empty</p>
-            <p className="text-xs text-slate-500">
+          <div
+            className="rounded-xl border p-12 text-center space-y-2"
+            style={{
+              backgroundColor: "var(--ps-surface)",
+              borderColor: "var(--ps-border)",
+            }}
+          >
+            <ShoppingCart
+              className="h-8 w-8 mx-auto"
+              style={{ color: "var(--ps-text-muted)" }}
+            />
+            <p className="text-sm font-semibold">Your requisition cart is empty</p>
+            <p
+              className="text-xs max-w-md mx-auto"
+              style={{ color: "var(--ps-text-muted)" }}
+            >
               Add audited SaaS seats from the Vendor Catalog or Vendor Shortlist to prepare a Purchase Order.
             </p>
           </div>
@@ -417,7 +438,13 @@ export function CartPage() {
 
         {!loading && !error && cart.items.length > 0 && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-            <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
+            <div
+              className="lg:col-span-2 rounded-xl border divide-y transition-colors"
+              style={{
+                backgroundColor: "var(--ps-surface)",
+                borderColor: "var(--ps-border)",
+              }}
+            >
               {cart.items.map((item, idx) => {
                 const rowKey = getItemRowKey(item, idx);
                 const isBusy = busyRowKey === rowKey;
@@ -429,13 +456,14 @@ export function CartPage() {
                 return (
                   <div
                     key={rowKey}
-                    className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors"
+                    style={{ borderColor: "var(--ps-border)" }}
                   >
-                    <div className="space-y-1">
+                    <div className="space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="font-semibold text-slate-900">{item.productName}</h2>
+                        <h2 className="font-semibold">{item.productName}</h2>
                         <span
-                          className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${getRiskBadgeClass(
+                          className={`inline-flex rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums ${getRiskBadgeClass(
                             item.aiRiskScore,
                             item.aiRiskLevel
                           )}`}
@@ -445,31 +473,42 @@ export function CartPage() {
                             : "Pending Audit"}
                         </span>
                         {notReady && (
-                          <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                          <span className="inline-flex rounded-full border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:text-amber-200">
                             {item.auditStatus}
                           </span>
                         )}
                       </div>
                       {item.vendorName && (
-                        <p className="text-xs text-slate-500">{item.vendorName}</p>
+                        <p className="text-xs" style={{ color: "var(--ps-text-muted)" }}>
+                          {item.vendorName}
+                        </p>
                       )}
-                      <p className="text-xs text-slate-600">
+                      <p
+                        className="font-mono text-xs tabular-nums"
+                        style={{ color: "var(--ps-text-muted)" }}
+                      >
                         Unit Price: ${unitPrice.toLocaleString()} / seat
                       </p>
                     </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-4">
-                      <div className="inline-flex items-center rounded-lg border border-slate-300 bg-slate-50">
+                    <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
+                      <div
+                        className="inline-flex items-center rounded-lg border"
+                        style={{
+                          backgroundColor: "var(--ps-surface-subtle)",
+                          borderColor: "var(--ps-border)",
+                        }}
+                      >
                         <button
                           type="button"
                           disabled={isBusy || currentSeats <= 1}
                           onClick={() => void handleUpdateSeats(item, rowKey, currentSeats - 1)}
                           aria-label={`Decrease seats for ${item.productName}`}
-                          className="p-1.5 text-slate-700 hover:bg-slate-200/70 disabled:opacity-40 rounded-l-lg cursor-pointer"
+                          className="p-2 disabled:opacity-40 rounded-l-lg transition-colors cursor-pointer disabled:cursor-not-allowed"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
-                        <span className="px-3 text-sm font-semibold text-slate-900">
+                        <span className="px-3.5 font-mono text-sm font-semibold tabular-nums">
                           {currentSeats}
                         </span>
                         <button
@@ -477,14 +516,14 @@ export function CartPage() {
                           disabled={isBusy}
                           onClick={() => void handleUpdateSeats(item, rowKey, currentSeats + 1)}
                           aria-label={`Increase seats for ${item.productName}`}
-                          className="p-1.5 text-slate-700 hover:bg-slate-200/70 disabled:opacity-40 rounded-r-lg cursor-pointer"
+                          className="p-2 disabled:opacity-40 rounded-r-lg transition-colors cursor-pointer disabled:cursor-not-allowed"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>
                       </div>
 
-                      <div className="text-right min-w-[84px]">
-                        <p className="text-sm font-bold text-slate-900">
+                      <div className="text-right min-w-[88px]">
+                        <p className="font-mono text-sm font-bold tabular-nums">
                           ${subtotal.toLocaleString()}
                         </p>
                       </div>
@@ -494,7 +533,12 @@ export function CartPage() {
                         disabled={isBusy}
                         onClick={() => void handleRemoveItem(item, rowKey)}
                         aria-label={`Remove ${item.productName}`}
-                        className="p-2 rounded-lg border border-slate-300 text-slate-600 hover:bg-red-50 hover:border-red-200 hover:text-red-600 disabled:opacity-40 cursor-pointer"
+                        className="p-2 rounded-lg border hover:bg-red-50 dark:hover:bg-red-950/50 hover:border-red-200 dark:hover:border-red-800/70 hover:text-red-600 dark:hover:text-red-300 disabled:opacity-40 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                        style={{
+                          backgroundColor: "var(--ps-surface-subtle)",
+                          borderColor: "var(--ps-border)",
+                          color: "var(--ps-text-muted)",
+                        }}
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -506,31 +550,60 @@ export function CartPage() {
 
             <form
               onSubmit={(e) => void handleCheckout(e)}
-              className="bg-white rounded-xl border border-slate-200 p-5 space-y-4"
+              className="rounded-xl border p-6 space-y-5 transition-colors"
+              style={{
+                backgroundColor: "var(--ps-surface)",
+                borderColor: "var(--ps-border)",
+              }}
             >
-              <h2 className="text-base font-bold text-slate-900">Requisition &amp; Checkout</h2>
+              <h2 className="text-base font-bold">Requisition &amp; Checkout</h2>
 
-              <div className="space-y-2 text-sm border-b border-slate-100 pb-4">
-                <div className="flex justify-between text-slate-600">
+              <div
+                className="space-y-2.5 text-sm border-b pb-4"
+                style={{ borderColor: "var(--ps-border)" }}
+              >
+                <div
+                  className="flex justify-between"
+                  style={{ color: "var(--ps-text-muted)" }}
+                >
                   <span>Line Items</span>
-                  <span>{cart.itemCount ?? cart.items.length}</span>
+                  <span
+                    className="font-mono font-semibold tabular-nums"
+                    style={{ color: "var(--ps-text)" }}
+                  >
+                    {cart.itemCount ?? cart.items.length}
+                  </span>
                 </div>
                 {typeof cart.departmentRemainingBudget === "number" && (
-                  <div className="flex justify-between text-slate-600">
+                  <div
+                    className="flex justify-between"
+                    style={{ color: "var(--ps-text-muted)" }}
+                  >
                     <span>Department Remaining Budget</span>
-                    <span>${cart.departmentRemainingBudget.toLocaleString()}</span>
+                    <span
+                      className="font-mono font-semibold tabular-nums"
+                      style={{ color: "var(--ps-text)" }}
+                    >
+                      ${cart.departmentRemainingBudget.toLocaleString()}
+                    </span>
                   </div>
                 )}
-                <div className="flex justify-between font-bold text-slate-900 text-base pt-1">
+                <div
+                  className="flex justify-between font-bold text-base pt-1.5 border-t"
+                  style={{ borderColor: "var(--ps-border)" }}
+                >
                   <span>Total Estimated Cost</span>
-                  <span>${Number(cart.totalEstimatedCost ?? 0).toLocaleString()}</span>
+                  <span className="font-mono tabular-nums">
+                    ${Number(cart.totalEstimatedCost ?? 0).toLocaleString()}
+                  </span>
                 </div>
               </div>
 
               <div className="space-y-1.5">
                 <label
                   htmlFor="contract-end-date"
-                  className="block text-xs font-semibold uppercase tracking-wider text-slate-600"
+                  className="block text-xs font-semibold uppercase tracking-wider"
+                  style={{ color: "var(--ps-text-muted)" }}
                 >
                   Contract End Date
                 </label>
@@ -540,14 +613,20 @@ export function CartPage() {
                   required
                   value={contractEndDate}
                   onChange={(e) => setContractEndDate(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+                  className="w-full rounded-lg border px-3 py-2 text-sm transition-colors focus:outline-none focus:ring-2"
+                  style={{
+                    backgroundColor: "var(--ps-surface-subtle)",
+                    borderColor: "var(--ps-border)",
+                    color: "var(--ps-text)",
+                  }}
                 />
               </div>
 
               <div className="space-y-1.5">
                 <label
                   htmlFor="requisition-justification"
-                  className="block text-xs font-semibold uppercase tracking-wider text-slate-600"
+                  className="block text-xs font-semibold uppercase tracking-wider"
+                  style={{ color: "var(--ps-text-muted)" }}
                 >
                   Business Justification
                 </label>
@@ -558,14 +637,20 @@ export function CartPage() {
                   placeholder="Describe why these seats are needed and how they align with team goals..."
                   value={justification}
                   onChange={(e) => setJustification(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+                  className="w-full rounded-lg border px-3 py-2 text-sm transition-colors focus:outline-none focus:ring-2"
+                  style={{
+                    backgroundColor: "var(--ps-surface-subtle)",
+                    borderColor: "var(--ps-border)",
+                    color: "var(--ps-text)",
+                  }}
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={isCheckoutDisabled}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white text-sm font-semibold px-4 py-2.5 transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg disabled:opacity-50 text-white text-sm font-semibold px-4 py-2.5 transition-colors cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2"
+                style={{ backgroundColor: "var(--ps-accent)" }}
               >
                 {submittingCheckout ? (
                   <>

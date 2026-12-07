@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import {
   ShieldCheck,
@@ -12,12 +12,35 @@ import {
   LogOut,
   Menu,
   X,
+  Sun,
+  Moon,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 
 interface AppLayoutProps {
   children: ReactNode;
 }
+
+type ThemeMode = "light" | "dark";
+type AccentColor = "cobalt" | "indigo" | "emerald" | "teal" | "amber" | "rose";
+
+const ACCENT_SWATCHES: { id: AccentColor; label: string; color: string }[] = [
+  { id: "cobalt", label: "Cobalt", color: "#2563eb" },
+  { id: "indigo", label: "Indigo", color: "#4f46e5" },
+  { id: "emerald", label: "Emerald", color: "#059669" },
+  { id: "teal", label: "Teal", color: "#0d9488" },
+  { id: "amber", label: "Amber", color: "#d97706" },
+  { id: "rose", label: "Rose", color: "#e11d48" },
+];
+
+const VALID_ACCENTS: AccentColor[] = [
+  "cobalt",
+  "indigo",
+  "emerald",
+  "teal",
+  "amber",
+  "rose",
+];
 
 const navItems = [
   { to: "/dashboard", label: "Dashboard & Budget", icon: LayoutDashboard },
@@ -33,6 +56,28 @@ export function AppLayout({ children }: AppLayoutProps) {
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
+    const saved = window.localStorage.getItem("ps-theme-mode");
+    return saved === "dark" ? "dark" : "light";
+  });
+
+  const [accentColor, setAccentColor] = useState<AccentColor>(() => {
+    const saved = window.localStorage.getItem("ps-accent-color") as AccentColor | null;
+    return saved && VALID_ACCENTS.includes(saved) ? saved : "cobalt";
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (themeMode === "dark") {
+      root.classList.add("dark");
+    } else {
+      root.classList.remove("dark");
+    }
+    root.setAttribute("data-accent", accentColor);
+    window.localStorage.setItem("ps-theme-mode", themeMode);
+    window.localStorage.setItem("ps-accent-color", accentColor);
+  }, [themeMode, accentColor]);
+
   const visibleNavItems =
     user?.role === "ROLE_PROCUREMENT_ADMIN"
       ? [...navItems, { to: "/admin", label: "Admin Console", icon: Shield }]
@@ -44,41 +89,113 @@ export function AppLayout({ children }: AppLayoutProps) {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      <header className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 sm:px-6 h-16 flex items-center justify-between">
+    <div
+      className="min-h-screen flex flex-col transition-colors"
+      style={{ backgroundColor: "var(--ps-bg)", color: "var(--ps-text)" }}
+    >
+      <header
+        className="sticky top-0 z-20 border-b px-4 sm:px-6 h-16 flex items-center justify-between gap-3"
+        style={{
+          backgroundColor: "var(--ps-surface)",
+          borderColor: "var(--ps-border)",
+          color: "var(--ps-text)",
+        }}
+      >
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
             aria-label="Toggle navigation menu"
-            className="md:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"
+            className="ps-hover-surface md:hidden p-2 rounded-lg cursor-pointer"
+            style={{ color: "var(--ps-text-muted)" }}
           >
             {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
 
-          <div className="h-9 w-9 rounded-lg bg-blue-600 text-white flex items-center justify-center">
+          <div
+            className="h-9 w-9 rounded-lg text-white flex items-center justify-center shrink-0"
+            style={{ backgroundColor: "var(--ps-accent)" }}
+          >
             <ShieldCheck className="h-5 w-5" />
           </div>
           <div>
-            <span className="text-base font-bold text-slate-900">ProcureShield AI</span>
-            <span className="hidden sm:inline-block ml-2 text-xs font-medium px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">
-              Catalog & Risk
+            <span className="text-base font-bold">ProcureShield AI</span>
+            <span
+              className="ps-accent-pill hidden sm:inline-block ml-2 text-xs font-semibold px-2 py-0.5 rounded-full"
+            >
+              Catalog &amp; Risk
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <div
+            className="hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border"
+            style={{
+              backgroundColor: "var(--ps-surface-subtle)",
+              borderColor: "var(--ps-border)",
+            }}
+            aria-label="Accent color selector"
+          >
+            {ACCENT_SWATCHES.map((swatch) => {
+              const active = accentColor === swatch.id;
+              return (
+                <button
+                  key={swatch.id}
+                  type="button"
+                  title={swatch.label}
+                  aria-label={`Select ${swatch.label} accent`}
+                  onClick={() => setAccentColor(swatch.id)}
+                  className={`h-4 w-4 rounded-full transition-transform cursor-pointer ${
+                    active ? "scale-125 ring-2 ring-offset-1 ring-slate-500" : "opacity-80 hover:opacity-100"
+                  }`}
+                  style={{ backgroundColor: swatch.color }}
+                />
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setThemeMode((prev) => (prev === "dark" ? "light" : "dark"))}
+            aria-label="Toggle light or dark theme"
+            title={themeMode === "dark" ? "Switch to Light mode" : "Switch to Dark mode"}
+            className="ps-hover-surface inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
+            style={{
+              backgroundColor: "var(--ps-surface)",
+              borderColor: "var(--ps-border)",
+              color: "var(--ps-text)",
+            }}
+          >
+            {themeMode === "dark" ? (
+              <>
+                <Sun className="h-4 w-4 text-amber-400" />
+                <span className="hidden sm:inline">Light</span>
+              </>
+            ) : (
+              <>
+                <Moon className="h-4 w-4" style={{ color: "var(--ps-text)" }} />
+                <span className="hidden sm:inline">Dark</span>
+              </>
+            )}
+          </button>
+
           <div className="text-right hidden sm:block">
-            <p className="text-sm font-medium text-slate-800">
-              {user?.fullName ?? "Authenticated User"}
+            <p className="text-sm font-medium">{user?.fullName ?? "Authenticated User"}</p>
+            <p className="text-xs" style={{ color: "var(--ps-text-muted)" }}>
+              {user?.role ?? ""}
             </p>
-            <p className="text-xs text-slate-500">{user?.role ?? ""}</p>
           </div>
 
           <button
             type="button"
             onClick={handleLogout}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium px-3 py-1.5 transition-colors cursor-pointer"
+            className="ps-hover-surface inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer"
+            style={{
+              backgroundColor: "var(--ps-surface)",
+              borderColor: "var(--ps-border)",
+              color: "var(--ps-text)",
+            }}
           >
             <LogOut className="h-4 w-4" />
             <span>Sign Out</span>
@@ -87,7 +204,14 @@ export function AppLayout({ children }: AppLayoutProps) {
       </header>
 
       <div className="flex-1 flex">
-        <aside className="hidden md:flex md:w-60 md:flex-col bg-white border-r border-slate-200 p-4">
+        <aside
+          className="hidden md:flex md:w-60 md:flex-col border-r p-4"
+          style={{
+            backgroundColor: "var(--ps-surface)",
+            borderColor: "var(--ps-border)",
+            color: "var(--ps-text)",
+          }}
+        >
           <nav className="space-y-1">
             {visibleNavItems.map(({ to, label, icon: Icon }) => (
               <NavLink
@@ -95,10 +219,11 @@ export function AppLayout({ children }: AppLayoutProps) {
                 to={to}
                 className={({ isActive }) =>
                   `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                    isActive
-                      ? "bg-blue-50 text-blue-700"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                    isActive ? "ps-accent-pill" : "ps-hover-surface"
                   }`
+                }
+                style={({ isActive }) =>
+                  isActive ? undefined : { color: "var(--ps-text-muted)" }
                 }
               >
                 <Icon className="h-4 w-4 shrink-0" />
@@ -110,7 +235,14 @@ export function AppLayout({ children }: AppLayoutProps) {
 
         {mobileMenuOpen && (
           <div className="md:hidden fixed inset-0 z-30 flex">
-            <div className="w-64 bg-white border-r border-slate-200 p-4 shadow-lg">
+            <div
+              className="w-64 border-r p-4 shadow-lg"
+              style={{
+                backgroundColor: "var(--ps-surface)",
+                borderColor: "var(--ps-border)",
+                color: "var(--ps-text)",
+              }}
+            >
               <nav className="space-y-1">
                 {visibleNavItems.map(({ to, label, icon: Icon }) => (
                   <NavLink
@@ -119,10 +251,11 @@ export function AppLayout({ children }: AppLayoutProps) {
                     onClick={() => setMobileMenuOpen(false)}
                     className={({ isActive }) =>
                       `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                        isActive
-                          ? "bg-blue-50 text-blue-700"
-                          : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                        isActive ? "ps-accent-pill" : "ps-hover-surface"
                       }`
+                    }
+                    style={({ isActive }) =>
+                      isActive ? undefined : { color: "var(--ps-text-muted)" }
                     }
                   >
                     <Icon className="h-4 w-4 shrink-0" />

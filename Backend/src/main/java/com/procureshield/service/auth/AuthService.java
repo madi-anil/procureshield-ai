@@ -36,6 +36,8 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 @RequiredArgsConstructor
@@ -48,6 +50,7 @@ public class AuthService {
     private static final int MAX_FAILED_LOGIN_ATTEMPTS = 5;
     private static final long LOCK_DURATION_MINUTES = 15L;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final Set<String> PENDING_RESET_EMAILS = ConcurrentHashMap.newKeySet();
 
     private final UserRepository userRepository;
     private final DepartmentRepository departmentRepository;
@@ -342,4 +345,41 @@ public class AuthService {
             throw new IllegalStateException("SHA-256 algorithm not available", ex);
         }
     }
+
+public String requestPasswordReset(String rawEmail) {
+    String normalizedEmail = rawEmail == null ? "" : rawEmail.trim().toLowerCase(Locale.ROOT);
+    if (!normalizedEmail.isBlank()) {
+        if (!normalizedEmail.isBlank()) {
+        PENDING_RESET_EMAILS.add(normalizedEmail);
+        userRepository.findByEmail(normalizedEmail)
+                .ifPresentOrElse(
+                        u -> log.info("Password reset queued for userId={} ({})", u.getId(), normalizedEmail),
+                        () -> log.info("Password reset queued for email={}", normalizedEmail)
+                );
+    }
+    }
+    String targetLabel = normalizedEmail.isBlank() ? "your corporate email address" : normalizedEmail;
+    return "If an active account exists for " + targetLabel
+            + ", password reset instructions have been queued by your administrator.";
+}
+
+public List<String> getPendingPasswordResets() {
+    return List.copyOf(PENDING_RESET_EMAILS);
+}
+
+@Transactional
+public String approvePasswordReset(String rawEmail, String rawNewPassword) {
+    String normalizedEmail = rawEmail == null ? "" : rawEmail.trim().toLowerCase(Locale.ROOT);
+    String effectivePassword = (rawNewPassword == null || rawNewPassword.isBlank())
+            ? "ProcureShield@123"
+            : rawNewPassword.trim();
+    userRepository.findByEmail(normalizedEmail).ifPresent(user -> {
+        user.setPasswordHash(passwordEncoder.encode(effectivePassword));
+        user.setFailedLoginAttempts(0);
+        user.setLockedUntil(null);
+        userRepository.save(user);
+    });
+    PENDING_RESET_EMAILS.remove(normalizedEmail);
+    return effectivePassword;
+}
 }

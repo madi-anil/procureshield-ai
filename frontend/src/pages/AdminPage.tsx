@@ -66,6 +66,9 @@ export function AdminPage() {
   const [savingBudgetId, setSavingBudgetId] = useState<number | null>(null);
   const [updatingRoleUserId, setUpdatingRoleUserId] = useState<number | null>(null);
   const [savingUserId, setSavingUserId] = useState<number | null>(null);
+const [pendingResetEmails, setPendingResetEmails] = useState<string[]>([]);
+const [resetPasswordInputs, setResetPasswordInputs] = useState<Record<number, string>>({});
+const [resettingUserId, setResettingUserId] = useState<number | null>(null);
 
   const [banner, setBanner] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
@@ -113,7 +116,7 @@ export function AdminPage() {
   }
 
   useEffect(() => {
-    loadAdminData();
+    void loadAdminData();
   }, []);
 
   async function handleCreateDepartment(e: FormEvent) {
@@ -289,7 +292,7 @@ export function AdminPage() {
 
       setBanner({
         type: "success",
-        text: `Updated details for ${normalizedEmail}.`,
+        text: `Updated details and approval status for ${normalizedEmail}.`,
       });
     } catch (err) {
       if (axios.isAxiosError<ApiErrorPayload>(err)) {
@@ -307,53 +310,89 @@ export function AdminPage() {
     }
   }
 
+  const pendingApprovalCount = users.filter((u) => !u.isActive).length;
+
   return (
     <AppLayout>
-      <div className="space-y-6">
-        <div className="flex items-center gap-2">
-          <Shield className="h-6 w-6 text-blue-600" />
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">Admin Console</h1>
-            <p className="text-xs text-slate-500">
-              Manage cost centers, annual budgets, and employee RBAC roles.
-            </p>
+      <div className="space-y-6" style={{ color: "var(--ps-text)" }}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div
+              className="h-10 w-10 rounded-lg border flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: "var(--ps-accent-soft)",
+                borderColor: "var(--ps-border)",
+                color: "var(--ps-accent-text)",
+              }}
+            >
+              <Shield className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight">Admin Console</h1>
+              <p className="text-sm mt-0.5" style={{ color: "var(--ps-text-muted)" }}>
+                Approve employee access requests, manage cost centers, and assign RBAC roles.
+              </p>
+            </div>
           </div>
+
+          {pendingApprovalCount > 0 && (
+            <span className="rounded-full border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/50 px-3 py-1 font-mono text-xs font-semibold tabular-nums text-amber-800 dark:text-amber-200">
+              {pendingApprovalCount} pending approval
+            </span>
+          )}
         </div>
 
         {banner && (
           <div
             role={banner.type === "error" ? "alert" : "status"}
-            className={`rounded-xl border p-3.5 text-sm flex items-center gap-2 ${
+            className={`rounded-xl border p-4 text-sm flex items-center gap-2.5 ${
               banner.type === "success"
-                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                : "bg-red-50 border-red-200 text-red-700"
+                ? "bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/50 dark:border-emerald-800/70 dark:text-emerald-200"
+                : "bg-red-50 border-red-200 text-red-700 dark:bg-red-950/50 dark:border-red-800/70 dark:text-red-200"
             }`}
           >
             {banner.type === "success" ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
             ) : (
-              <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
             )}
-            <span>{banner.text}</span>
+            <span className="font-medium">{banner.text}</span>
           </div>
         )}
 
         {loading ? (
-          <div className="bg-white rounded-xl border border-slate-200 p-10 flex items-center justify-center gap-2 text-sm text-slate-600">
-            <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
+          <div
+            className="rounded-xl border p-10 flex items-center justify-center gap-2.5 text-sm"
+            style={{
+              backgroundColor: "var(--ps-surface)",
+              borderColor: "var(--ps-border)",
+              color: "var(--ps-text-muted)",
+            }}
+          >
+            <Loader2 className="h-5 w-5 animate-spin" style={{ color: "var(--ps-accent-text)" }} />
             <span>Loading departments and users...</span>
           </div>
         ) : (
           <>
-            <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-5">
+            <section
+              className="rounded-xl border p-6 space-y-5 transition-colors"
+              style={{
+                backgroundColor: "var(--ps-surface)",
+                borderColor: "var(--ps-border)",
+              }}
+            >
               <div className="flex items-center gap-2">
-                <Building2 className="h-5 w-5 text-blue-600" />
-                <h2 className="text-lg font-bold text-slate-900">Departments &amp; Budgets</h2>
+                <Building2 className="h-5 w-5 shrink-0" style={{ color: "var(--ps-accent-text)" }} />
+                <h2 className="text-base font-bold">Departments &amp; Budgets</h2>
               </div>
 
               <form
-                onSubmit={handleCreateDepartment}
-                className="grid grid-cols-1 md:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200"
+                onSubmit={(e) => void handleCreateDepartment(e)}
+                className="grid grid-cols-1 md:grid-cols-4 gap-3 p-4 rounded-xl border"
+                style={{
+                  backgroundColor: "var(--ps-surface-subtle)",
+                  borderColor: "var(--ps-border)",
+                }}
               >
                 <input
                   type="text"
@@ -362,7 +401,12 @@ export function AdminPage() {
                   value={newDeptName}
                   onChange={(e) => setNewDeptName(e.target.value)}
                   placeholder="Department Name"
-                  className="px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white"
+                  className="px-3 py-2 text-sm rounded-lg border focus:outline-none focus:ring-2"
+                  style={{
+                    backgroundColor: "var(--ps-surface)",
+                    borderColor: "var(--ps-border)",
+                    color: "var(--ps-text)",
+                  }}
                 />
                 <input
                   type="text"
@@ -371,7 +415,12 @@ export function AdminPage() {
                   value={newCostCenter}
                   onChange={(e) => setNewCostCenter(e.target.value)}
                   placeholder="Cost Center (e.g., CC-FIN-303)"
-                  className="px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white"
+                  className="px-3 py-2 text-sm rounded-lg border focus:outline-none focus:ring-2"
+                  style={{
+                    backgroundColor: "var(--ps-surface)",
+                    borderColor: "var(--ps-border)",
+                    color: "var(--ps-text)",
+                  }}
                 />
                 <input
                   type="number"
@@ -381,49 +430,70 @@ export function AdminPage() {
                   value={newAnnualBudget}
                   onChange={(e) => setNewAnnualBudget(e.target.value)}
                   placeholder="Initial Annual Budget ($)"
-                  className="px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white"
+                  className="px-3 py-2 text-sm font-mono tabular-nums rounded-lg border focus:outline-none focus:ring-2"
+                  style={{
+                    backgroundColor: "var(--ps-surface)",
+                    borderColor: "var(--ps-border)",
+                    color: "var(--ps-text)",
+                  }}
                 />
                 <button
                   type="submit"
                   disabled={creatingDept}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-sm font-medium px-4 py-2 cursor-pointer"
+                  className="ps-accent-btn inline-flex items-center justify-center gap-1.5 rounded-lg disabled:opacity-50 text-sm font-semibold px-4 py-2 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
                 >
                   {creatingDept && <Loader2 className="h-4 w-4 animate-spin" />}
                   <span>Create Department</span>
                 </button>
               </form>
 
-              <div className="overflow-x-auto">
+              <div
+                className="overflow-x-auto rounded-xl border"
+                style={{ borderColor: "var(--ps-border)" }}
+              >
                 <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-xs text-slate-500">
-                      <th className="py-2.5 pr-3">Department</th>
-                      <th className="py-2.5 px-3">Code</th>
-                      <th className="py-2.5 px-3">Remaining</th>
-                      <th className="py-2.5 px-3">Reserved</th>
-                      <th className="py-2.5 px-3">Spent</th>
-                      <th className="py-2.5 pl-3">Annual Budget ($)</th>
+                  <thead
+                    className="border-b"
+                    style={{
+                      backgroundColor: "var(--ps-surface-subtle)",
+                      borderColor: "var(--ps-border)",
+                    }}
+                  >
+                    <tr className="text-xs font-semibold" style={{ color: "var(--ps-text-muted)" }}>
+                      <th className="py-3 px-4">Department</th>
+                      <th className="py-3 px-4">Code</th>
+                      <th className="py-3 px-4">Remaining</th>
+                      <th className="py-3 px-4">Reserved</th>
+                      <th className="py-3 px-4">Spent</th>
+                      <th className="py-3 px-4">Annual Budget ($)</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y" style={{ borderColor: "var(--ps-border)" }}>
                     {departments.map((dept) => {
                       const floor = Number(dept.reservedBudget) + Number(dept.spentBudget);
                       return (
-                        <tr key={dept.id} className="align-top">
-                          <td className="py-3 pr-3 font-medium text-slate-900">{dept.name}</td>
-                          <td className="py-3 px-3 text-xs text-slate-600">
+                        <tr
+                          key={dept.id}
+                          className="align-top transition-colors"
+                          style={{ borderColor: "var(--ps-border)" }}
+                        >
+                          <td className="py-3.5 px-4 font-semibold">{dept.name}</td>
+                          <td
+                            className="py-3.5 px-4 font-mono text-xs whitespace-nowrap"
+                            style={{ color: "var(--ps-text-muted)" }}
+                          >
                             {dept.costCenterCode}
                           </td>
-                          <td className="py-3 px-3 text-slate-700">
+                          <td className="py-3.5 px-4 font-mono tabular-nums whitespace-nowrap">
                             ${Number(dept.remainingBudget).toLocaleString()}
                           </td>
-                          <td className="py-3 px-3 text-slate-700">
+                          <td className="py-3.5 px-4 font-mono tabular-nums whitespace-nowrap">
                             ${Number(dept.reservedBudget).toLocaleString()}
                           </td>
-                          <td className="py-3 px-3 text-slate-700">
+                          <td className="py-3.5 px-4 font-mono tabular-nums whitespace-nowrap">
                             ${Number(dept.spentBudget).toLocaleString()}
                           </td>
-                          <td className="py-3 pl-3">
+                          <td className="py-3.5 px-4">
                             <div className="flex items-center gap-2">
                               <input
                                 type="number"
@@ -436,22 +506,32 @@ export function AdminPage() {
                                     [dept.id]: e.target.value,
                                   }))
                                 }
-                                className="w-32 px-2.5 py-1.5 text-xs rounded-lg border border-slate-300"
+                                className="w-32 px-2.5 py-1.5 font-mono text-xs tabular-nums rounded-lg border focus:outline-none"
+                                style={{
+                                  backgroundColor: "var(--ps-surface-subtle)",
+                                  borderColor: "var(--ps-border)",
+                                  color: "var(--ps-text)",
+                                }}
                               />
                               <button
                                 type="button"
                                 disabled={savingBudgetId === dept.id}
-                                onClick={() => handleUpdateBudget(dept)}
-                                className="rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-medium px-3 py-1.5 cursor-pointer"
+                                onClick={() => void handleUpdateBudget(dept)}
+                                className="ps-accent-btn rounded-lg disabled:opacity-50 text-xs font-semibold px-3 py-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
                               >
                                 {savingBudgetId === dept.id ? "Saving..." : "Save"}
                               </button>
                             </div>
-                            <p className="text-[11px] text-slate-400 mt-1">
+                            <p
+                              className="font-mono text-[11px] tabular-nums mt-1"
+                              style={{ color: "var(--ps-text-muted)" }}
+                            >
                               Floor: ${floor.toLocaleString()}
                             </p>
                             {budgetErrors[dept.id] && (
-                              <p className="text-xs text-red-600 mt-1">{budgetErrors[dept.id]}</p>
+                              <p className="text-xs font-medium text-red-600 dark:text-red-400 mt-1">
+                                {budgetErrors[dept.id]}
+                              </p>
                             )}
                           </td>
                         </tr>
@@ -462,25 +542,56 @@ export function AdminPage() {
               </div>
             </section>
 
-            <section className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+            <section
+              className="rounded-xl border p-6 space-y-4 transition-colors"
+              style={{
+                backgroundColor: "var(--ps-surface)",
+                borderColor: "var(--ps-border)",
+              }}
+            >
               <div className="flex items-center gap-2">
-                <Users className="h-5 w-5 text-blue-600" />
-                <h2 className="text-lg font-bold text-slate-900">Users &amp; Roles</h2>
+                <Users className="h-5 w-5 shrink-0" style={{ color: "var(--ps-accent-text)" }} />
+                <h2 className="text-base font-bold">Users, Approval Status &amp; Roles</h2>
               </div>
+            <button
+              type="button"
+              onClick={() => {
+                const regUrl = ` ${window.location.origin}/register `;
+                void navigator.clipboard?.writeText(regUrl);
+                setBanner({ type: "success", text: ` Registration link ready: ${regUrl} ` });
+              }}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer"
+              style={{
+                backgroundColor: "var(--ps-surface-subtle)",
+                borderColor: "var(--ps-border)",
+                color: "var(--ps-text)",
+              }}
+            >
+              Share Register Link (/register)
+            </button>
 
-              <div className="overflow-x-auto">
+              <div
+                className="overflow-x-auto rounded-xl border"
+                style={{ borderColor: "var(--ps-border)" }}
+              >
                 <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-xs text-slate-500">
-                      <th className="py-2.5 pr-3">Name</th>
-                      <th className="py-2.5 px-3">Email</th>
-                      <th className="py-2.5 px-3">Department</th>
-                      <th className="py-2.5 px-3">Status</th>
-                      <th className="py-2.5 px-3">Role</th>
-                      <th className="py-2.5 pl-3">Actions</th>
+                  <thead
+                    className="border-b"
+                    style={{
+                      backgroundColor: "var(--ps-surface-subtle)",
+                      borderColor: "var(--ps-border)",
+                    }}
+                  >
+                    <tr className="text-xs font-semibold" style={{ color: "var(--ps-text-muted)" }}>
+                      <th className="py-3 px-4">Name</th>
+                      <th className="py-3 px-4">Email</th>
+                      <th className="py-3 px-4">Department</th>
+                      <th className="py-3 px-4">Approval Status</th>
+                      <th className="py-3 px-4">Role</th>
+                      <th className="py-3 px-4">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y" style={{ borderColor: "var(--ps-border)" }}>
                     {users.map((u) => {
                       const isSelf = u.id === currentUser?.id;
                       const draft = userDrafts[u.id] ?? {
@@ -490,9 +601,15 @@ export function AdminPage() {
                       };
 
                       return (
-                        <tr key={u.id} className="align-middle">
-                          <td className="py-3 pr-3 font-medium text-slate-900">{u.fullName}</td>
-                          <td className="py-3 px-3 text-xs">
+                        <tr
+                          key={u.id}
+                          className="align-middle transition-colors"
+                          style={{ borderColor: "var(--ps-border)" }}
+                        >
+                          <td className="py-3.5 px-4 font-semibold whitespace-nowrap">
+                            {u.fullName}
+                          </td>
+                          <td className="py-3.5 px-4 text-xs">
                             <input
                               type="email"
                               maxLength={120}
@@ -500,16 +617,26 @@ export function AdminPage() {
                               onChange={(e) =>
                                 updateUserDraftField(u.id, u, "email", e.target.value)
                               }
-                              className="w-48 px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white text-slate-800"
+                              className="w-48 px-2.5 py-1.5 text-xs rounded-lg border focus:outline-none"
+                              style={{
+                                backgroundColor: "var(--ps-surface-subtle)",
+                                borderColor: "var(--ps-border)",
+                                color: "var(--ps-text)",
+                              }}
                             />
                           </td>
-                          <td className="py-3 px-3 text-xs">
+                          <td className="py-3.5 px-4 text-xs">
                             <select
                               value={draft.departmentId}
                               onChange={(e) =>
                                 updateUserDraftField(u.id, u, "departmentId", e.target.value)
                               }
-                              className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white text-slate-800"
+                              className="px-2.5 py-1.5 text-xs rounded-lg border focus:outline-none cursor-pointer"
+                              style={{
+                                backgroundColor: "var(--ps-surface-subtle)",
+                                borderColor: "var(--ps-border)",
+                                color: "var(--ps-text)",
+                              }}
                             >
                               <option value="">Unassigned</option>
                               {departments.map((d) => (
@@ -519,7 +646,7 @@ export function AdminPage() {
                               ))}
                             </select>
                           </td>
-                          <td className="py-3 px-3 text-xs">
+                          <td className="py-3.5 px-4 text-xs">
                             <select
                               value={draft.isActive ? "ACTIVE" : "INACTIVE"}
                               disabled={isSelf}
@@ -534,29 +661,41 @@ export function AdminPage() {
                               title={
                                 isSelf
                                   ? "You cannot deactivate your own admin account"
-                                  : "Account status"
+                                  : "Admin approval / account active status"
                               }
-                              className={`px-2.5 py-1.5 text-xs rounded-lg border font-medium ${
+                              className={`px-2.5 py-1.5 text-xs rounded-lg border font-semibold cursor-pointer ${
                                 draft.isActive
-                                  ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                                  : "bg-slate-100 border-slate-300 text-slate-600"
-                              } disabled:opacity-60`}
+                                  ? "bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-950/50 dark:border-emerald-800/70 dark:text-emerald-300"
+                                  : "bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-950/50 dark:border-amber-800/70 dark:text-amber-300"
+                              } disabled:opacity-60 disabled:cursor-not-allowed`}
                             >
-                              <option value="ACTIVE">Active</option>
-                              <option value="INACTIVE">Inactive</option>
+                              <option value="ACTIVE">Approved (Active)</option>
+                              <option value="INACTIVE">Pending Approval (Inactive)</option>
                             </select>
+                          {pendingResetEmails.includes(u.email.trim().toLowerCase()) && (
+                            <span className="mt-1 inline-block px-2 py-0.5 text-[11px] font-semibold rounded-full bg-rose-100 text-rose-800 border border-rose-200">
+                              Reset Pending
+                            </span>
+                          )}
                           </td>
-                          <td className="py-3 px-3">
+                          <td className="py-3.5 px-4">
                             <select
                               value={u.role}
                               disabled={isSelf || updatingRoleUserId === u.id}
-                              onChange={(e) => handleRoleChange(u, e.target.value as RoleName)}
+                              onChange={(e) =>
+                                void handleRoleChange(u, e.target.value as RoleName)
+                              }
                               title={
                                 isSelf
                                   ? "You cannot modify your own admin role"
                                   : "Assign RBAC role"
                               }
-                              className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white disabled:bg-slate-100 disabled:text-slate-500"
+                              className="px-2.5 py-1.5 font-mono text-xs rounded-lg border disabled:opacity-50 focus:outline-none cursor-pointer disabled:cursor-not-allowed"
+                              style={{
+                                backgroundColor: "var(--ps-surface-subtle)",
+                                borderColor: "var(--ps-border)",
+                                color: "var(--ps-text)",
+                              }}
                             >
                               {ALL_ROLES.map((r) => (
                                 <option key={r} value={r}>
@@ -565,16 +704,60 @@ export function AdminPage() {
                               ))}
                             </select>
                           </td>
-                          <td className="py-3 pl-3">
+                          <td className="py-3.5 px-4">
                             <button
                               type="button"
                               disabled={savingUserId === u.id}
-                              onClick={() => handleSaveUserDetails(u)}
-                              className="rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-medium px-3 py-1.5 cursor-pointer"
+                              onClick={() => void handleSaveUserDetails(u)}
+                              className="ps-accent-btn rounded-lg disabled:opacity-50 text-xs font-semibold px-3 py-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
                             >
                               {savingUserId === u.id ? "Saving..." : "Save User"}
                             </button>
                           </td>
+                        <div className="mt-2 flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            placeholder="Default: ProcureShield@123"
+                            value={resetPasswordInputs[u.id] ?? ""}
+                            onChange={(e) =>
+                              setResetPasswordInputs((prev) => ({ ...prev, [u.id]: e.target.value }))
+                            }
+                            className="w-36 px-2 py-1 text-xs rounded-lg border focus:outline-none"
+                            style={{
+                              backgroundColor: "var(--ps-surface-subtle)",
+                              borderColor: "var(--ps-border)",
+                              color: "var(--ps-text)",
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={resettingUserId === u.id}
+                            onClick={async () => {
+                              setResettingUserId(u.id);
+                              try {
+                                const pw = (resetPasswordInputs[u.id] ?? "").trim() || "ProcureShield@123";
+                                await axios.post("/auth/admin/approve-reset", { email: u.email, newPassword: pw });
+                                setPendingResetEmails((prev) =>
+                                  prev.filter((item) => item !== u.email.trim().toLowerCase())
+                                );
+                                setBanner({
+                                  type: "success",
+                                  text: ` Password reset approved for ${u.email} (password: ${pw}). `,
+                                });
+                              } finally {
+                                setResettingUserId(null);
+                              }
+                            }}
+                            className="px-2.5 py-1 text-xs font-semibold rounded-lg border cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            style={{
+                              backgroundColor: "var(--ps-surface-subtle)",
+                              borderColor: "var(--ps-border)",
+                              color: "var(--ps-text)",
+                            }}
+                          >
+                            {resettingUserId === u.id ? "Resetting..." : "Reset Password"}
+                          </button>
+                        </div>
                         </tr>
                       );
                     })}

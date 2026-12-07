@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { LoginPage } from "./pages/LoginPage";
@@ -10,6 +10,18 @@ import { CartPage } from "./pages/CartPage";
 import { OrdersPage } from "./pages/OrdersPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { AdminPage } from "./pages/AdminPage";
+
+export type ThemeMode = "light" | "dark";
+export type AccentColor = "cobalt" | "indigo" | "emerald" | "teal" | "amber" | "rose";
+
+const VALID_ACCENTS: AccentColor[] = [
+  "cobalt",
+  "indigo",
+  "emerald",
+  "teal",
+  "amber",
+  "rose",
+];
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useAuth();
@@ -42,6 +54,28 @@ function AdminRouteGuard({ children }: { children: ReactNode }) {
 }
 
 export function App() {
+  const [themeMode] = useState<ThemeMode>(() => {
+    const saved = window.localStorage.getItem("ps-theme-mode");
+    return saved === "dark" ? "dark" : "light";
+  });
+
+  const [accentColor] = useState<AccentColor>(() => {
+    const saved = window.localStorage.getItem("ps-accent-color") as AccentColor | null;
+    return saved && VALID_ACCENTS.includes(saved) ? saved : "cobalt";
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (themeMode === "dark") {
+      root.classList.add("dark");
+    } else {
+      root.classList.remove("dark");
+    }
+    root.setAttribute("data-accent", accentColor);
+    window.localStorage.setItem("ps-theme-mode", themeMode);
+    window.localStorage.setItem("ps-accent-color", accentColor);
+  }, [themeMode, accentColor]);
+
   return (
     <AuthProvider>
       <BrowserRouter>
