@@ -54,7 +54,7 @@ procureshield:
     endpoint-url: ${CLOUDFLARE_R2_ENDPOINT_URL:}
     local-fallback-enabled: ${R2_LOCAL_FALLBACK_ENABLED:true}
   ai:
-    model: ${AI_MODEL:}
+    model: ${AI_MODEL:gemini-4-hydrogen}
     api-key: ${GEMINI_API_KEY:}
     temperature: 0.0
     max-input-chars: ${AI_MAX_INPUT_CHARS:60000}

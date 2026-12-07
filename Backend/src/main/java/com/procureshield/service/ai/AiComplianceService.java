@@ -241,7 +241,7 @@ public class AiComplianceService {
     }
 
     private List<String> buildCandidateModels() {
-        List<String> defaults = List.of("gemini-3.8-flash", "gemini-3.5-flash-lite");
+        List<String> defaults = List.of("gemini-4-hydrogen");
         LinkedHashSet<String> ordered = new LinkedHashSet<>();
 
         if (aiProperties.getModel() != null && !aiProperties.getModel().isBlank()) {

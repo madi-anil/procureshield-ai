@@ -8,7 +8,15 @@ export type AuditStatus =
 export type RiskLevel = "LOW" | "MEDIUM" | "HIGH";
 export type BillingCycle = "MONTHLY" | "QUARTERLY" | "ANNUAL";
 
-export interface ProductItem {
+export type PlanTier = "ENTERPRISE" | "CONSUMER" | "TRIAL" | string;
+
+export interface CatalogGovernanceFields {
+  planTier?: PlanTier | null;
+  monthlySpendCap?: number | null;
+  contractEndDate?: string | null;
+}
+
+export interface ProductItem extends CatalogGovernanceFields {
   id?: number;
   productId?: number;
   vendorName: string;

@@ -25,6 +25,7 @@ import org.springframework.mock.web.MockMultipartFile;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -62,13 +63,16 @@ class ProductServiceTest {
     @Test
     void createProduct_defaultsBillingAndRenewalAndSetsPendingUpload() {
         CreateProductRequestDto req = new CreateProductRequestDto(
-                "Datadog Inc.",
-                "Datadog Enterprise APM",
+                "Acme Cloud",
+                "Acme Observability",
                 "Observability",
-                "Monitoring platform",
-                new BigDecimal("300.00"),
+                "Enterprise telemetry suite",
+                new BigDecimal("250.00"),
                 null,
-                null
+                null,
+                "ENTERPRISE",
+                new BigDecimal("5000.00"),
+                LocalDate.of(2027, 12, 31)
         );
 
         when(productRepository.save(any(Product.class))).thenAnswer(inv -> {
@@ -123,7 +127,10 @@ class ProductServiceTest {
                 new BigDecimal("350.00"),
                 "MONTHLY",
                 60,
-                true
+                true,
+                "ENTERPRISE",
+                new BigDecimal("8000.00"),
+                LocalDate.of(2027, 6, 30)
         );
         ProductResponseDto updated = productService.updateProduct(10L, updateReq);
         assertEquals("Datadog APM Pro", updated.productName());

@@ -14,6 +14,8 @@ import {
   SlidersHorizontal,
   Bell,
   ArrowUpRight,
+  Activity,
+  Zap,
 } from "lucide-react";
 import { apiClient } from "../api/apiClient";
 import { useAuth } from "../context/AuthContext";
@@ -59,6 +61,21 @@ interface NotificationAlertItem {
   message?: string;
   notificationType?: string;
   isRead?: boolean;
+}
+
+interface GatewaySummary {
+  monthlySpendUsd: number;
+  totalMonthlyCapUsd: number;
+  vendorSlaUptimePct: number;
+  activeAlertsCount: number;
+}
+
+interface BurstSimulationResponse {
+  status?: string;
+  productId?: number;
+  productName?: string;
+  eventsRecorded?: number;
+  message?: string;
 }
 
 interface ApiErrorPayload {
@@ -118,10 +135,33 @@ export function DashboardPage() {
   } | null>(null);
   const [unreadNotifications, setUnreadNotifications] = useState<NotificationAlertItem[]>([]);
 
+  const [gatewaySummary, setGatewaySummary] = useState<GatewaySummary | null>(null);
+  const [simulatingBurst, setSimulatingBurst] = useState(false);
+  const [burstFeedback, setBurstFeedback] = useState<string | null>(null);
+
   const activeRole = budgetData?.role ?? user?.role ?? "";
   const isAuditor = activeRole === "ROLE_AUDITOR";
   const isAdmin = activeRole === "ROLE_PROCUREMENT_ADMIN";
   const canViewAllDepartments = isAdmin || isAuditor;
+  const canViewRuntimeNoc = isAdmin || isAuditor;
+
+  async function fetchGatewaySummary(isActiveCheck?: () => boolean) {
+    try {
+      const gwRes = await apiClient.get<GatewaySummary>("/gateway/summary");
+      if (isActiveCheck && !isActiveCheck()) return;
+      if (gwRes.data) {
+        setGatewaySummary({
+          monthlySpendUsd: Number(gwRes.data.monthlySpendUsd ?? 0),
+          totalMonthlyCapUsd: Number(gwRes.data.totalMonthlyCapUsd ?? 0),
+          vendorSlaUptimePct: Number(gwRes.data.vendorSlaUptimePct ?? 100),
+          activeAlertsCount: Number(gwRes.data.activeAlertsCount ?? 0),
+        });
+      }
+    } catch {
+      if (isActiveCheck && !isActiveCheck()) return;
+      setGatewaySummary(null);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -158,6 +198,8 @@ export function DashboardPage() {
 
       const roleIsAuditor = resolvedRole === "ROLE_AUDITOR";
       const roleCanViewAllDepts =
+        resolvedRole === "ROLE_PROCUREMENT_ADMIN" || roleIsAuditor;
+      const roleCanViewNoc =
         resolvedRole === "ROLE_PROCUREMENT_ADMIN" || roleIsAuditor;
 
       void apiClient
@@ -233,6 +275,12 @@ export function DashboardPage() {
         setCartSummary(null);
       }
 
+      if (roleCanViewNoc) {
+        await fetchGatewaySummary(() => active);
+      } else if (active) {
+        setGatewaySummary(null);
+      }
+
       if (roleCanViewAllDepts) {
         try {
           const deptRes = await apiClient.get<DepartmentBudgetSnapshot[]>("/departments");
@@ -260,6 +308,26 @@ export function DashboardPage() {
       active = false;
     };
   }, [user?.role]);
+
+  async function handleSimulateGatewayBurst() {
+    setSimulatingBurst(true);
+    setBurstFeedback(null);
+    try {
+      const res = await apiClient.post<BurstSimulationResponse>("/gateway/simulate-burst");
+      const label = res.data?.productName ?? "active product";
+      const count = res.data?.eventsRecorded ?? 2;
+      setBurstFeedback(`Simulated gateway burst on ${label} (${count} events recorded).`);
+      await fetchGatewaySummary();
+    } catch (err) {
+      if (axios.isAxiosError<ApiErrorPayload>(err)) {
+        setBurstFeedback(err.response?.data?.message || "Failed to simulate gateway burst.");
+      } else {
+        setBurstFeedback("Failed to simulate gateway burst.");
+      }
+    } finally {
+      setSimulatingBurst(false);
+    }
+  }
 
   function handleLogout() {
     logout();
@@ -310,6 +378,18 @@ export function DashboardPage() {
             statusLabel: "All Caught Up",
             description: "No unread notifications or compliance alerts at the moment.",
           };
+
+  const primaryDept = budgetData?.department ?? null;
+  const headroomPct =
+    primaryDept && primaryDept.annualBudget > 0
+      ? Math.max(
+          0,
+          Math.min(
+            100,
+            Math.round((primaryDept.remainingBudget / primaryDept.annualBudget) * 100)
+          )
+        )
+      : null;
 
   const moduleCards = [
     {
@@ -439,6 +519,80 @@ export function DashboardPage() {
           </div>
         </section>
 
+        {/* Runtime Governance & NOC Section (Admin & Auditor) */}
+        {canViewRuntimeNoc && (
+          <section className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Activity className="h-5 w-5 text-blue-600" />
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Runtime Governance &amp; NOC
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Monthly AI spend vs. cap, 24h vendor SLA uptime, and active policy/breach alerts
+                  </p>
+                </div>
+              </div>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={handleSimulateGatewayBurst}
+                  disabled={simulatingBurst}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold px-3.5 py-2 cursor-pointer"
+                >
+                  {simulatingBurst ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Zap className="h-3.5 w-3.5" />
+                  )}
+                  <span>{simulatingBurst ? "Simulating Burst..." : "Simulate Gateway Burst"}</span>
+                </button>
+              )}
+            </div>
+
+            {burstFeedback && (
+              <div className="rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-medium text-blue-800">
+                {burstFeedback}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="rounded-lg bg-slate-50 p-4 border border-slate-200">
+                <p className="text-xs text-slate-500">Monthly AI Spend vs. Cap</p>
+                <p className="text-lg font-bold text-slate-900 mt-1">
+                  ${(gatewaySummary?.monthlySpendUsd ?? 0).toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                  <span className="text-xs font-normal text-slate-500">
+                    {" "}
+                    / ${(gatewaySummary?.totalMonthlyCapUsd ?? 0).toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </span>
+                </p>
+              </div>
+
+              <div className="rounded-lg bg-slate-50 p-4 border border-slate-200">
+                <p className="text-xs text-slate-500">Vendor SLA Uptime (24h)</p>
+                <p className="text-lg font-bold text-slate-900 mt-1">
+                  {(gatewaySummary?.vendorSlaUptimePct ?? 100).toFixed(2)}%
+                </p>
+              </div>
+
+              <div className="rounded-lg bg-slate-50 p-4 border border-slate-200">
+                <p className="text-xs text-slate-500">Shadow AI &amp; Breach Alerts</p>
+                <p className="text-lg font-bold text-slate-900 mt-1">
+                  {gatewaySummary?.activeAlertsCount ?? 0}
+                </p>
+              </div>
+            </div>
+          </section>
+        )}
+
         {/* Role-Aware Module Navigation Boxes */}
         <section className="space-y-3">
           <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-600">
@@ -495,7 +649,30 @@ export function DashboardPage() {
 
         {!loading && !error && budgetData && (
           <>
-           
+            <section className="bg-white rounded-xl border border-slate-200 p-6 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-slate-800">
+                    AI &amp; Contract Cost Governance
+                  </span>
+                  {primaryDept && (
+                    <span className="text-xs text-slate-500">
+                      · {primaryDept.name} ({primaryDept.costCenterCode})
+                    </span>
+                  )}
+                </div>
+                {headroomPct !== null && (
+                  <span className="text-xs font-medium text-slate-600">
+                    {headroomPct}% budget remaining
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-600">
+                Monitor departmental spend caps, consumer/trial tier exposure, and 30-day contract renewal windows before checkout.
+              </p>
+              {primaryDept && <BudgetMetricsGrid dept={primaryDept} />}
+            </section>
+
             {canViewAllDepartments && (
               <section className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
                 <div className="flex items-center justify-between gap-2">

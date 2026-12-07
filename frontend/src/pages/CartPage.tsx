@@ -21,6 +21,7 @@ import type {
   CartSummary,
   CheckoutOrderResponse,
 } from "../types/cart";
+import type { CatalogGovernanceFields } from "../types/catalog";
 
 interface ApiErrorPayload {
   message?: string;
@@ -30,6 +31,13 @@ interface ToastMessage {
   type: "success" | "error";
   text: string;
 }
+
+type ExtendedCartLineItem = CartLineItem &
+  CatalogGovernanceFields & {
+    seats?: number;
+    lineTotal?: number;
+    product?: (CatalogGovernanceFields & { productName?: string }) | null;
+  };
 
 function getItemRowKey(item: CartLineItem, index: number): string | number {
   return item.id ?? item.itemId ?? `${item.productId}-${index}`;
@@ -232,6 +240,37 @@ export function CartPage() {
     }
   }
 
+  const governanceAlerts = (cart.items as ExtendedCartLineItem[]).flatMap((item) => {
+    const alerts: string[] = [];
+    const tier = (item.planTier ?? item.product?.planTier ?? "ENTERPRISE").toUpperCase();
+    const endDate = item.contractEndDate ?? item.product?.contractEndDate;
+    const cap = item.monthlySpendCap ?? item.product?.monthlySpendCap;
+    const name = item.productName ?? item.product?.productName ?? "Item";
+    const subtotal = getItemSubtotal(item);
+
+    if (tier === "CONSUMER" || tier === "TRIAL") {
+      alerts.push(`${name} uses a ${tier} tier rather than an enterprise agreement.`);
+    }
+
+    if (endDate) {
+      const parsed = new Date(endDate);
+      if (!Number.isNaN(parsed.getTime())) {
+        const daysLeft = Math.ceil((parsed.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+        if (daysLeft < 0) {
+          alerts.push(`${name} contract/trial expired on ${endDate}.`);
+        } else if (daysLeft <= 30) {
+          alerts.push(`${name} contract/trial expires in ${daysLeft} day(s) (${endDate}).`);
+        }
+      }
+    }
+
+    if (typeof cap === "number" && cap > 0 && subtotal > cap) {
+      alerts.push(`${name} subtotal (${subtotal}) exceeds monthly spend cap (${cap}).`);
+    }
+
+    return alerts;
+  });
+
   const hasHighRiskItem =
     Boolean(cart.highRiskWarning) ||
     cart.items.some((item) => item.aiRiskScore !== null && item.aiRiskScore < 60);
@@ -294,6 +333,17 @@ export function CartPage() {
               Total Amount: ${Number(createdOrder.totalAmount ?? 0).toLocaleString()}
               {createdOrder.requiresEscalation ? " · Escalation required for approval" : ""}
             </p>
+          </div>
+        )}
+
+        {governanceAlerts.length > 0 && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            <div className="font-semibold">Cost &amp; Contract Governance Alerts</div>
+            <ul className="mt-1 list-disc pl-5 space-y-0.5">
+              {governanceAlerts.map((msg, idx) => (
+                <li key={idx}>{msg}</li>
+              ))}
+            </ul>
           </div>
         )}
 
@@ -458,7 +508,7 @@ export function CartPage() {
               onSubmit={(e) => void handleCheckout(e)}
               className="bg-white rounded-xl border border-slate-200 p-5 space-y-4"
             >
-              <h2 className="text-base font-bold text-slate-900">Requisition & Checkout</h2>
+              <h2 className="text-base font-bold text-slate-900">Requisition &amp; Checkout</h2>
 
               <div className="space-y-2 text-sm border-b border-slate-100 pb-4">
                 <div className="flex justify-between text-slate-600">

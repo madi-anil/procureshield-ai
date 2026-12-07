@@ -12,6 +12,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Map;
 
@@ -44,7 +45,16 @@ public final class ProductDtos {
             String billingCycle,
 
             @Positive
-            Integer renewalNoticeDays
+            Integer renewalNoticeDays,
+
+            @Size(max = 30)
+            String planTier,
+
+            @DecimalMin(value = "0.00", inclusive = true)
+            @Digits(integer = 10, fraction = 2)
+            BigDecimal monthlySpendCap,
+
+            LocalDate contractEndDate
     ) {
     }
 
@@ -74,7 +84,16 @@ public final class ProductDtos {
             @Positive
             Integer renewalNoticeDays,
 
-            Boolean isActive
+            Boolean isActive,
+
+            @Size(max = 30)
+            String planTier,
+
+            @DecimalMin(value = "0.00", inclusive = true)
+            @Digits(integer = 10, fraction = 2)
+            BigDecimal monthlySpendCap,
+
+            LocalDate contractEndDate
     ) {
     }
 
@@ -108,7 +127,10 @@ public final class ProductDtos {
             RiskLevel aiRiskLevel,
             Integer renewalNoticeDays,
             Boolean isActive,
-            LocalDateTime createdAt
+            LocalDateTime createdAt,
+            String planTier,
+            BigDecimal monthlySpendCap,
+            LocalDate contractEndDate
     ) {
     }
 

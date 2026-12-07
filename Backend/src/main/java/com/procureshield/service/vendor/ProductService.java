@@ -271,7 +271,10 @@ public class ProductService {
                 product.getAiRiskLevel(),
                 product.getRenewalNoticeDays(),
                 product.getIsActive(),
-                product.getCreatedAt()
+                product.getCreatedAt(),
+                product.getPlanTier(),
+                product.getMonthlySpendCap(),
+                product.getContractEndDate()
         );
     }
 

@@ -89,6 +89,32 @@ function getAuditStatusBadgeStyle(auditStatus?: string | null): string {
   }
 }
 
+function getContractStatusBadge(contractEndDate?: string | null): {
+  label: string;
+  className: string;
+} | null {
+  if (!contractEndDate) return null;
+  const target = new Date(contractEndDate);
+  if (Number.isNaN(target.getTime())) return null;
+
+  const now = new Date();
+  const diffDays = Math.ceil((target.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+
+  if (diffDays < 0) {
+    return { label: "Contract Expired", className: "bg-red-100 text-red-800 border-red-200" };
+  }
+  if (diffDays <= 30) {
+    return {
+      label: `Renews in ${diffDays}d`,
+      className: "bg-amber-100 text-amber-800 border-amber-200",
+    };
+  }
+  return {
+    label: `Ends ${contractEndDate}`,
+    className: "bg-slate-100 text-slate-700 border-slate-200",
+  };
+}
+
 function extractApiMessage(err: unknown, fallback: string): string {
   if (axios.isAxiosError<ApiErrorPayload>(err)) {
     return err.response?.data?.message || fallback;
@@ -257,7 +283,11 @@ export function CatalogPage() {
       setLoading(true);
       setError(null);
       try {
-        const params: Record<string, string | number> = { page, size: PAGE_SIZE, sort: "productName,asc" };
+        const params: Record<string, string | number> = {
+          page,
+          size: PAGE_SIZE,
+          sort: "productName,asc",
+        };
         if (selectedCategory !== "ALL") {
           params.category = selectedCategory;
         }
@@ -271,7 +301,12 @@ export function CatalogPage() {
         const res = await apiClient.get<PaginatedProductsPayload>("/products", { params });
         if (active) {
           setProducts(extractProductList(res.data));
-          setTotalPages(!Array.isArray(res.data) && typeof (res.data as unknown as { totalPages?: unknown })?.totalPages === "number" ? (res.data as unknown as { totalPages: number }).totalPages : 0);
+          setTotalPages(
+            !Array.isArray(res.data) &&
+              typeof (res.data as unknown as { totalPages?: unknown })?.totalPages === "number"
+              ? (res.data as unknown as { totalPages: number }).totalPages
+              : 0
+          );
         }
       } catch (err) {
         if (!active) return;
@@ -602,7 +637,6 @@ export function CatalogPage() {
                 placeholder="Search by SaaS product, vendor, or category..."
                 className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
-          
             </div>
 
             <div>
@@ -680,6 +714,8 @@ export function CatalogPage() {
               const isRetrying = retryingProductId === id;
               const isAdminActionBusy = isUploading || isRetrying || isAuditing;
               const unitPrice = Number(item.pricePerSeat ?? 0);
+              const tier = (item.planTier ?? "ENTERPRISE").toUpperCase();
+              const expiryBadge = getContractStatusBadge(item.contractEndDate);
 
               return (
                 <div
@@ -704,7 +740,7 @@ export function CatalogPage() {
                               item.aiRiskScore
                             )}`}
                           >
-                            Score {item.aiRiskScore} Â· {item.aiRiskLevel ?? ""}
+                            Score {item.aiRiskScore} · {item.aiRiskLevel ?? ""}
                           </span>
                         ) : null}
 
@@ -717,6 +753,25 @@ export function CatalogPage() {
                           <span>{status ?? "PENDING_UPLOAD"}</span>
                         </span>
                       </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                        {tier}
+                      </span>
+                      {expiryBadge && (
+                        <span
+                          className={`rounded border px-2 py-0.5 text-[11px] font-medium ${expiryBadge.className}`}
+                        >
+                          {expiryBadge.label}
+                        </span>
+                      )}
+                      {typeof item.monthlySpendCap === "number" &&
+                        item.monthlySpendCap > 0 && (
+                          <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                            Cap ${item.monthlySpendCap.toLocaleString()}/mo
+                          </span>
+                        )}
                     </div>
 
                     {item.description && (
@@ -840,7 +895,9 @@ export function CatalogPage() {
         {/* AI Risk Scorecard Modal */}
         {totalPages > 1 && (
           <div className="flex items-center justify-between pt-2 text-sm text-slate-600">
-            <span>Page {page + 1} of {totalPages}</span>
+            <span>
+              Page {page + 1} of {totalPages}
+            </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -918,7 +975,7 @@ export function CatalogPage() {
                           activeScorecard.aiRiskScore
                         )}`}
                       >
-                        {activeScorecard.aiRiskScore ?? "N/A"} Â· {activeScorecard.aiRiskLevel ?? ""}
+                        {activeScorecard.aiRiskScore ?? "N/A"} · {activeScorecard.aiRiskLevel ?? ""}
                       </span>
                     </div>
                   </div>

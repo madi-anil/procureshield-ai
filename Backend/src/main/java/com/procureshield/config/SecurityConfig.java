@@ -151,4 +151,19 @@ public class SecurityConfig {
                 new ErrorResponseDto(Instant.now(), status.value(), error, message, path)
         );
     }
+
+    @Bean
+    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        http
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        .requestMatchers("/actuator/metrics/**", "/actuator/prometheus/**")
+                        .hasAnyRole("PROCUREMENT_ADMIN", "AUDITOR")
+                        .requestMatchers("/api/v1/gateway/telemetry/**")
+                        .hasAnyRole("PROCUREMENT_ADMIN", "AUDITOR")
+                        // ... your existing requestMatchers rules ...
+                        .anyRequest().authenticated()
+                );
+        return http.build();
+    }
 }

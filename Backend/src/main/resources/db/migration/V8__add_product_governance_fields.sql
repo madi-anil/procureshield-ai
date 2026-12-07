@@ -1,0 +1,4 @@
+ALTER TABLE products
+    ADD COLUMN IF NOT EXISTS plan_tier VARCHAR(30) DEFAULT 'ENTERPRISE',
+    ADD COLUMN IF NOT EXISTS monthly_spend_cap DECIMAL(12, 2),
+    ADD COLUMN IF NOT EXISTS contract_end_date DATE;
