@@ -1,32 +1,70 @@
-# React + TypeScript + Vite
+# ProcureShield AI — Frontend SPA
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React + TypeScript + Vite + Tailwind CSS web application for ProcureShield AI.
 
-Currently, two official plugins are available:
+---
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Prerequisites
+- **Node.js 18+**
+- **npm 9+**
 
-## React Compiler
+---
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
 
-## Expanding the Oxlint configuration
+## Install & Vite Scripts
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+```bash
+cd frontend
+npm install
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+# Start local development server (http://localhost:5173)
+npm run dev
+
+# Build production bundle (dist/)
+npm run build
+
+# Preview production build locally
+npm run preview
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+---
+
+## TypeScript & Linting Checks
+
+```bash
+# TypeScript type-check
+npx tsc --noEmit
+
+# Oxlint static analysis
+npm run lint
+```
+
+---
+
+## Project Structure
+
+```text
+frontend/
+├── public/
+│   └── favicon.svg          # ProcureShield AI shield favicon
+├── src/
+│   ├── components/          # Reusable UI components
+│   ├── context/             # AuthContext (JWT & session state)
+│   ├── pages/               # Login, Register, Dashboard, Catalog, Shortlist, Cart, Orders, Notifications, Admin
+│   ├── App.tsx              # Routing, ProtectedRoute, PublicOnlyRoute & AdminRouteGuard
+│   └── main.tsx             # React entry point
+├── index.html
+└── package.json
+```
+
+---
+
+## Vercel Deployment & Environment Variables
+
+Configure the following environment variable in **Vercel → Project Settings → Environment Variables** (and in `frontend/.env` for local development):
+
+| Variable | Example Value | Description |
+| :--- | :--- | :--- |
+| `VITE_API_BASE_URL` | `https://procureshield-ai-svd5.onrender.com/api/v1` | Base URL for the Spring Boot backend API |
+
+> Make sure the backend's `CORS_ALLOWED_ORIGINS` variable includes your live Vercel URL (e.g., `https://procureshield-ai-dx2p.vercel.app`).
