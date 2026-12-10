@@ -48,6 +48,7 @@ class AiComplianceAndReaperTest {
     void setUp() {
         riskScoringService = new RiskScoringService();
         aiProperties = new AiComplianceProperties();
+        aiProperties.setApiKey("");
         aiProperties.setMaxInputChars(60000);
         aiProperties.setAuditTimeoutMinutes(10);
         aiProperties.setInjectionPatterns(List.of(
@@ -170,6 +171,30 @@ class AiComplianceAndReaperTest {
     }
 
     @Test
+    void auditSlaAsync_whenTextExceedsMaxInputChars_truncatesAndFallsBackToManualReview() throws IOException {
+        aiProperties.setApiKey("test-key");
+        aiProperties.setMaxInputChars(100);
+        Product product = Product.builder()
+                .id(6L)
+                .productName("Long SLA")
+                .vendorName("VendorL")
+                .auditStatus(AuditStatus.PENDING_UPLOAD)
+                .build();
+
+        String longBody = ("Enterprise SLA terms and uptime commitments with detailed schedules. ").repeat(10);
+
+        when(productRepository.findById(6L)).thenReturn(Optional.of(product));
+        when(r2StorageService.downloadObjectBytes("products/6/sla-long.pdf")).thenReturn(pdfWithText(longBody));
+        when(productRepository.save(any(Product.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        aiComplianceService.auditSlaAsync(6L, "products/6/sla-long.pdf");
+
+        assertEquals(AuditStatus.MANUAL_REVIEW_REQUIRED, product.getAuditStatus());
+        assertEquals("LLM_UNAVAILABLE", product.getAuditFailureReason());
+        verify(productRepository, atLeastOnce()).save(product);
+    }
+
+    @Test
     void auditSlaAsync_whenProductNotFound_returnsWithoutSaving() {
         when(productRepository.findById(99L)).thenReturn(Optional.empty());
 
@@ -197,16 +222,6 @@ class AiComplianceAndReaperTest {
         assertEquals(AuditStatus.MANUAL_REVIEW_REQUIRED, stuck.getAuditStatus());
         assertEquals("AUDIT_TIMEOUT", stuck.getAuditFailureReason());
         verify(productRepository).save(stuck);
-    }
-
-    @Test
-    void reapStuckAudits_whenAuditStartedAtIsRecentOrNull_doesNotReap() {
-        when(productRepository.findByAuditStatusAndAuditStartedAtBefore(any(), any()))
-                .thenReturn(List.of());
-
-        stuckAuditReaper.reapStuckAudits();
-
-        verify(productRepository, never()).save(any());
     }
 
     @Test

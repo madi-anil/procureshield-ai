@@ -170,4 +170,24 @@ class CartServiceTest {
         cartService.removeItem(user.getEmail(), 501L);
         verify(cartItemRepository).delete(item);
     }
+    @Test
+    void addOrUpdateItem_throwsNotFoundWhenUserMissing() {
+        when(userRepository.findByEmail("missing@procureshield.io")).thenReturn(Optional.empty());
+
+        assertThrows(
+                ResourceNotFoundException.class,
+                () -> cartService.addOrUpdateItem("missing@procureshield.io", new AddCartItemRequestDto(101L, 1))
+        );
+    }
+
+    @Test
+    void addOrUpdateItem_throwsNotFoundWhenProductMissing() {
+        when(userRepository.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+        when(productRepository.findById(404L)).thenReturn(Optional.empty());
+
+        assertThrows(
+                ResourceNotFoundException.class,
+                () -> cartService.addOrUpdateItem(user.getEmail(), new AddCartItemRequestDto(404L, 1))
+        );
+    }
 }

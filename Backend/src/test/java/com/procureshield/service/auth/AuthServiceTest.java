@@ -279,4 +279,45 @@ class AuthServiceTest {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
     }
+    @Test
+    void shouldRejectExpiredRefreshToken() throws Exception {
+        String rawToken = "expired-refresh-token";
+        String tokenHash = sha256Hex(rawToken);
+        RefreshToken expiredToken = RefreshToken.builder()
+                .id(78L)
+                .userId(10L)
+                .familyId(UUID.randomUUID())
+                .tokenHash(tokenHash)
+                .expiresAt(LocalDateTime.now().minusMinutes(5))
+                .revoked(false)
+                .build();
+
+        when(refreshTokenRepository.findByTokenHashForUpdate(tokenHash)).thenReturn(Optional.of(expiredToken));
+
+        assertThrows(
+                InvalidTokenException.class,
+                () -> authService.refresh(new RefreshTokenRequestDto(rawToken))
+        );
+        verify(jwtTokenProvider, never()).generateAccessToken(any());
+    }
+
+    @Test
+    void shouldRejectLoginWhenUserIsInactive() {
+        User inactiveUser = User.builder()
+                .id(11L)
+                .email("inactive@procureshield.com")
+                .passwordHash("$2a$12$storedHash")
+                .fullName("Inactive User")
+                .role(UserRole.ROLE_EMPLOYEE)
+                .departmentId(1L)
+                .isActive(false)
+                .build();
+
+        when(userRepository.findByEmail("inactive@procureshield.com")).thenReturn(Optional.of(inactiveUser));
+
+        assertThrows(
+                InvalidTokenException.class,
+                () -> authService.login(new LoginRequestDto("inactive@procureshield.com", "CorrectPass123!"))
+        );
+    }
 }

@@ -223,14 +223,14 @@ For full test suite summaries, Postman results, and manual E2E checks, see [docs
 ![Notifications Panel](docs/screenshots/08-notifications.png)
 
 ### 9. Swagger UI 
-![Swagger ](docs/screenshots/9-swagger-postman.png)
+![Swagger ](docs/screenshots/09-swagger.png)
 
 
 ### 10. JaCoCo Code Coverage Report (14 Test Suites)
 ![JaCoCo Test Report](docs/screenshots/10-jacoco-test-report.png)
 
 ### 11. Docker Containers Running Locally
-![Docker Containers](docs/screenshots/12-docker-containers.png)
+![Docker Containers](docs/screenshots/11-docker-containers.png)
 
 
 ---
