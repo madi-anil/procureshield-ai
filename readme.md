@@ -211,7 +211,7 @@ For full test suite summaries, Postman results, and manual E2E checks, see [docs
 ![Vendor Catalog ](docs/screenshots/04-vendor-catalog.png)
 
 ### 5. Requisition Cart 
-![Cart ](docs/screenshots/05-cart-wishlist.png)
+![Cart ](docs/screenshots/05-cart.png)
 
 ### 6. Purchase Order Checkout, Payment Receipt & Order History
 ![Checkout & Order History](docs/screenshots/06-checkout-order-history.png)
