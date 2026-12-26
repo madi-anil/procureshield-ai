@@ -10,6 +10,7 @@ spring:
       max-file-size: 12MB
       max-request-size: 12MB
   datasource:
+    # For hosted Neon PostgreSQL, set SPRING_DATASOURCE_URL to the direct (non-pooler) URL with ?sslmode=require for Flyway V1–V9
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/procureshield_db}
     username: ${SPRING_DATASOURCE_USERNAME:postgres}
     password: ${SPRING_DATASOURCE_PASSWORD:postgres}
@@ -54,7 +55,7 @@ procureshield:
     endpoint-url: ${CLOUDFLARE_R2_ENDPOINT_URL:}
     local-fallback-enabled: ${R2_LOCAL_FALLBACK_ENABLED:true}
   ai:
-    model: ${AI_MODEL:gemini-4-hydrogen}
+    model: ${AI_MODEL:gemini-2.5-flash}
     api-key: ${GEMINI_API_KEY:}
     temperature: 0.0
     max-input-chars: ${AI_MAX_INPUT_CHARS:60000}

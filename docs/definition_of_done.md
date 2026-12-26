@@ -15,7 +15,7 @@ This checklist verifies completion against **ADF Section 9** standards for **Pro
 ## 3. Backend & Database Persistence
 - [x] Layered Spring Boot architecture (Controllers, Services, Repositories, DTOs, Entities, Security Filters).
 - [x] All schema changes managed via versioned Flyway migrations (`V1` through `V9`), including account lockout (`V6__auth_lockout.sql`) and audit remediation (`V7`).
-- [x] PostgreSQL persistence verified locally and on Render.
+- [x] PostgreSQL persistence verified locally and on hosted PostgreSQL 16 (target free host: Neon with `?sslmode=require` direct URL for Flyway `V1`–`V9`; Render Free Postgres expires after 30 days + 14-day grace period).
 
 ## 4. API Contract
 - [x] RESTful `/api/v1/**` endpoints documented in `docs/05_API_CONTRACT.md`, Swagger/OpenAPI, and `postman/`.
@@ -29,8 +29,8 @@ This checklist verifies completion against **ADF Section 9** standards for **Pro
 - [x] Centralized `GlobalExceptionHandler` returns structured JSON error payloads (`timestamp`, `status`, `error`, `message`, `path`) without leaking raw stack traces to clients.
 
 ## 7. Unit Tests & Code Coverage
-- [x] All **14 backend unit test suites** pass via `mvn clean test`.
-- [x] JaCoCo coverage report generated at `Backend/target/site/jacoco/index.html` and archived in `docs/screenshots/11-jacoco-test-report.png`.
+- [x] All **14 backend unit test files** pass via `mvn clean verify` (`>= 80%` service line coverage check).
+- [x] JaCoCo coverage report generated at `Backend/target/site/jacoco/index.html` and archived in `docs/screenshots/10-jacoco-test-report.png`.
 
 ## 8. Manual & End-to-End Testing
 - [x] Postman API collection verified against running backend.
@@ -41,5 +41,5 @@ This checklist verifies completion against **ADF Section 9** standards for **Pro
 - [x] GitHub Actions CI workflows and live Vercel/Render deployments verified.
 
 ## 10. Updated Documentation
-- [x] Root `README.md` created with architecture, setup, testing, screenshots gallery, and docs index.
-- [x] ADF docs (`docs/01_PROJECT_CONTEXT.md`–`docs/11_PROMPTS.md`), `docs/TEST_REPORT.md`, `docs/BUG_LIST.md`, `docs/DEFINITION_OF_DONE.md`, `Backend/README.md`, and `frontend/README.md` completed and aligned with the repository.
+- [x] Root `readme.md` updated with architecture, setup, live URLs, testing, screenshots gallery, and valid docs links.
+- [x] ADF docs (`docs/01_PROJECT_CONTEXT.md`–`docs/11_PROMPTS.md`), `docs/test_report.md`, `docs/bug_list.md`, `docs/definition_of_done.md`, `Backend/readme.md`, and `frontend/README.md` completed and aligned with the repository.
