@@ -1,14 +1,16 @@
 # 10. DEPLOYMENT & DEVOPS SPECIFICATION
 
-## 1. Cloud Topology & Subdomains
-- **Frontend:** React 18 + Vite + TypeScript deployed to **Cloudflare Pages** (or Vercel).
-- **Backend:** Java 21 + Spring Boot 3.x containerized and hosted on **Azure Container Apps** or **Render** (not Cloudflare Workers, which run JS/Wasm isolates rather than JVMs).
-- **Database & Storage:** Managed **PostgreSQL 16** (with Flyway + `JSONB`) and **Cloudflare R2** (S3-compatible bucket for SLA PDFs, logos, and certificates).
-- **Environments & Subdomains:** `dev` / `api.dev` (`develop`), `stage` / `api.stage` (`stage`), and root / `api` (`main`).
+## 1. Cloud Topology & Live Environments
+- **Source Repository:** `https://github.com/madi-anil/procureshield-ai`
+- **Frontend:** React 19 + Vite + TypeScript deployed to **Vercel** (`https://procureshield-ai-dx2p.vercel.app`).
+- **Backend:** Java 21 + Spring Boot 3.3.0 containerized and hosted on **Render** (`https://procureshield-ai-svd5.onrender.com/api/v1`; Free Web Service spins down on idle and incurs a cold start on the next request — never target Cloudflare Workers, which run JS/Wasm isolates rather than JVMs).
+- **Database:** **Neon** managed **PostgreSQL 16** as the target free hosted Postgres provider (`?sslmode=require`; use Neon's **direct** non-pooler URL for `SPRING_DATASOURCE_URL` / `SPRING_FLYWAY_URL` so Flyway `V1`–`V9` advisory locks work reliably). *Caveat:* Render Free Postgres expires after 30 days (with a 14-day grace period before deletion).
+- **Object Storage:** **Cloudflare R2** (S3-compatible bucket for SLA PDFs, logos, and certificates); `R2StorageService` falls back automatically to ephemeral `/tmp/procureshield-local-storage` when real R2 credentials are unset or set to `local-dev-*` placeholder values.
+- **Environments & Subdomains:** `dev` / `api.dev` (`develop`), `stage` / `api.stage` (`stage`), and production (`main`).
 
-## 2. Dockerfiles (`backend/Dockerfile` & `frontend/Dockerfile`)
+## 2. Dockerfiles (`Backend/Dockerfile` & `frontend/Dockerfile`)
 ```dockerfile
-# backend/Dockerfile (Multi-stage Java 21 + Maven)
+# Backend/Dockerfile (Multi-stage Java 21 + Maven)
 FROM maven:3.9.6-eclipse-temurin-21-alpine AS builder
 WORKDIR /app
 COPY pom.xml .
@@ -53,7 +55,7 @@ services:
     environment:
       POSTGRES_DB: procureshield_db
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: localpassword123
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-localpassword123}
     ports:
       - "5432:5432"
     healthcheck:
@@ -64,7 +66,7 @@ services:
 
   backend:
     build:
-      context: ../backend
+      context: ../Backend
       dockerfile: Dockerfile
     depends_on:
       db:
@@ -74,7 +76,7 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/procureshield_db
       SPRING_DATASOURCE_USERNAME: postgres
-      SPRING_DATASOURCE_PASSWORD: localpassword123
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-localpassword123}
       JWT_SECRET: ${JWT_SECRET}
       CLOUDFLARE_R2_BUCKET: ${CLOUDFLARE_R2_BUCKET:-procureshield-docs}
       CLOUDFLARE_R2_ACCOUNT_ID: ${CLOUDFLARE_R2_ACCOUNT_ID}
@@ -83,14 +85,14 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY}
       ADMIN_EMAIL: ${ADMIN_EMAIL}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
-      AI_MODEL: ${AI_MODEL}
+      AI_MODEL: ${AI_MODEL:-gemini-2.5-flash}
 
   frontend:
     build:
       context: ../frontend
       dockerfile: Dockerfile
       args:
-        VITE_API_BASE_URL: http://localhost:8080/api/v1
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080/api/v1}
     depends_on:
       - backend
     ports:
@@ -100,75 +102,14 @@ services:
 
 ## 4. GitHub Actions CI/CD (`.github/workflows/deploy.yml`)
 
-```yaml
-name: ProcureShield AI CI/CD
+The active workflow in `.github/workflows/deploy.yml` runs on pushes and pull requests to `develop`, `stage`, and `main`:
+- **`backend-ci` (`Backend/`):** Provisions a PostgreSQL 16 service and runs `mvn clean verify` (all 14 unit test files + JaCoCo `>= 80%` line coverage enforcement across `com/procureshield/service/**`).
+- **`frontend-ci` (`frontend/`):** Installs dependencies with `npm ci`, runs `npm run lint` (Oxlint), and verifies `npm run build` (`tsc -b && vite build`).
+- **`docker-build-verify`:** On pushes to `main`, builds both `Backend/` and `frontend/` production Docker images (`push: false`).
 
-on:
-  push:
-    branches: [develop, stage, main]
-  pull_request:
-    branches: [develop, stage, main]
+Frontend production deployment is handled by **Vercel** (`https://procureshield-ai-dx2p.vercel.app`) with `VITE_API_BASE_URL=https://procureshield-ai-svd5.onrender.com/api/v1`, and backend container deployment is handled on **Render** (`https://procureshield-ai-svd5.onrender.com/api/v1`; verify health via `https://procureshield-ai-svd5.onrender.com/actuator/health`).
 
-jobs:
-  backend:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          java-version: "21"
-          distribution: "temurin"
-          cache: maven
-      - working-directory: ./backend
-        run: mvn clean test jacoco:report jacoco:check
-
-  frontend:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "npm"
-          cache-dependency-path: ./frontend/package-lock.json
-      - working-directory: ./frontend
-        run: |
-          npm ci
-          npm run build
-
-  deploy:
-    needs: [backend, frontend]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
-      - uses: docker/build-push-action@v5
-        with:
-          context: ./backend
-          push: true
-          tags: ${{ secrets.DOCKER_USERNAME }}/procureshield-backend:latest
-      - uses: cloudflare/pages-action@v1
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          projectName: procureshield
-          directory: ./frontend/dist
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-      - name: Trigger backend deploy (Render deploy hook)
-        run: curl --fail -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
-      - name: Post-deploy health check
-        run: |
-          curl --fail --silent --show-error --retry 12 --retry-delay 15 --retry-connrefused \
-            https://api.procureshield.com/actuator/health
-
-```
-
-
-**JaCoCo enforcement (`backend/pom.xml`).** `jacoco:check` enforces nothing without a rule, so add:
+**JaCoCo enforcement (`Backend/pom.xml`).** `jacoco:check` enforces the following rule during `mvn clean verify`:
 
 ```xml
 <plugin>
@@ -197,10 +138,8 @@ jobs:
 </plugin>
 ```
 
-The CI step should be `mvn clean verify`. The backend is deployed to **Render** through a deploy hook (`RENDER_DEPLOY_HOOK_URL`); if you host on Azure Container Apps instead, replace that step with `az containerapp update --image ...`. The health check calls `/actuator/health` (TASK-03).
-
 ## 5. Required Secrets & Env Vars
 
-* **Database & Auth:** `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`.
-* **Cloudflare R2 & AI:** `CLOUDFLARE_R2_ACCOUNT_ID`, `CLOUDFLARE_R2_ACCESS_KEY`, `CLOUDFLARE_R2_SECRET_KEY`, `CLOUDFLARE_R2_BUCKET`, `GEMINI_API_KEY`, `AI_MODEL`.
-* **CI/CD & Hosting:** `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `VITE_API_BASE_URL`, `RENDER_DEPLOY_HOOK_URL`.
+* **Database & Auth:** `SPRING_DATASOURCE_URL` *(for Neon hosted Postgres, use the direct non-pooler URL with `?sslmode=require` so Flyway `V1`–`V9` advisory locks work reliably; set `SPRING_FLYWAY_URL` separately only if runtime uses a pooler)*, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `CORS_ALLOWED_ORIGINS` *(e.g. `https://procureshield-ai-dx2p.vercel.app`)*.
+* **Cloudflare R2 & AI:** `CLOUDFLARE_R2_ACCOUNT_ID`, `CLOUDFLARE_R2_ACCESS_KEY`, `CLOUDFLARE_R2_SECRET_KEY`, `CLOUDFLARE_R2_BUCKET` *(unset or `local-dev-*` placeholders fall back to ephemeral `/tmp/procureshield-local-storage`)*, `GEMINI_API_KEY`, `AI_MODEL` *(defaults to `gemini-2.5-flash`)*.
+* **Frontend (Vercel):** `VITE_API_BASE_URL` *(`https://procureshield-ai-svd5.onrender.com/api/v1`)*.

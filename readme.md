@@ -16,13 +16,25 @@ Modern enterprises procure dozens of SaaS tools across multiple departments, oft
 
 ---
 
+## Live Deployments & Environments
+
+| Component | Platform | URL / Notes |
+| :--- | :--- | :--- |
+| **Source Repository** | GitHub | https://github.com/madi-anil/procureshield-ai |
+| **Frontend SPA** | Vercel | https://procureshield-ai-dx2p.vercel.app |
+| **Backend API** | Render (Free Web Service) | https://procureshield-ai-svd5.onrender.com/api/v1 *(spins down on idle; first request incurs a cold start)* |
+| **Database** | Neon (PostgreSQL 16) | Target free Postgres host (`?sslmode=require`; use Neon's **direct** non-pooler URL for Flyway `V1`–`V9`). *Caveat: Render Free Postgres expires after 30 days (+14-day grace period).* |
+| **Object Storage** | Cloudflare R2 | Uses ephemeral `/tmp/procureshield-local-storage` fallback when R2 credentials are unset or set to `local-dev-*` placeholders |
+
+---
+
 ## Key Features
 
 ### Security & Storage
 - **JWT + Refresh Token Rotation:** Stateless access tokens paired with secure refresh token rotation.
 - **Rate Limiting & Account Lockout:** `AuthRateLimitFilter` protects authentication endpoints against brute-force attempts, backed by database-persisted account lockout (`V6__auth_lockout.sql`).
 - **Role-Based Access Control (RBAC):** Dedicated guards and permissions for employees and `ROLE_PROCUREMENT_ADMIN`.
-- **Cloudflare R2 Storage with Local Fallback:** Uploads vendor SLA PDFs and assets to Cloudflare R2 with presigned URLs, automatically falling back to local container storage (`/tmp`) when R2 is not configured.
+- **Cloudflare R2 Storage with Local Fallback:** Uploads vendor SLA PDFs and assets to Cloudflare R2 with presigned URLs, automatically falling back to local container storage (`/tmp/procureshield-local-storage`) when live R2 credentials are not configured.
 
 ### Core Procurement (All 8 ADF Modules)
 1. **Authentication & Security:** Registration, login, token refresh, and role-based route protection.
@@ -45,15 +57,15 @@ Modern enterprises procure dozens of SaaS tools across multiple departments, oft
 
 | Layer | Technology |
 | :--- | :--- |
-| **Backend Framework** | Spring Boot (Java) |
-| **Database & Migrations** | PostgreSQL, Flyway (`V1`–`V9`) |
-| **AI & Document Parsing** | Google Gemini API, Apache PDFBox |
-| **Object Storage** | Cloudflare R2 (S3-compatible, with local `/tmp` fallback) |
-| **Frontend Framework** | React, TypeScript, Vite |
+| **Backend Framework** | Spring Boot 3.3.0 (Java 21) |
+| **Database & Migrations** | PostgreSQL 16 (Neon / local Docker), Flyway (`V1`–`V9`) |
+| **AI & Document Parsing** | Google Gemini API (`gemini-2.5-flash`), Apache PDFBox |
+| **Object Storage** | Cloudflare R2 (S3-compatible, with ephemeral `/tmp` local fallback) |
+| **Frontend Framework** | React 19, TypeScript, Vite |
 | **Styling & Linting** | Tailwind CSS, Oxlint |
-| **Testing & Coverage** | JUnit 5, Mockito, JaCoCo (14 backend unit test suites), Postman |
+| **Testing & Coverage** | JUnit 5, Mockito, JaCoCo (14 backend unit test files, `>= 80%` service line check), Postman |
 | **Containerization** | Docker, Docker Compose |
-| **CI/CD & Hosting** | GitHub Actions, Vercel (Frontend), Render (Backend & PostgreSQL) |
+| **CI/CD & Hosting** | GitHub Actions, Vercel (Frontend), Render (Backend Web Service), Neon (PostgreSQL 16) |
 
 ---
 
@@ -63,23 +75,23 @@ Modern enterprises procure dozens of SaaS tools across multiple departments, oft
 ProcureShield_AI/
 ├── .github/
 │   └── workflows/           # GitHub Actions CI/CD pipelines
-├── Backend/                 # Spring Boot REST API, Flyway migrations (V1–V9), 14 unit test suites
+├── Backend/                 # Spring Boot REST API, Flyway migrations (V1–V9), 14 unit test files
 │   ├── src/
 │   ├── pom.xml
-│   └── README.md
+│   └── readme.md
 ├── frontend/                # React + TypeScript + Vite + Tailwind CSS SPA
 │   ├── public/
 │   ├── src/
 │   ├── package.json
 │   └── README.md
-├── docker/                  # Dockerfiles & docker-compose configuration
+├── docker/                  # Docker Compose configuration
 ├── docs/                    # ADF documentation (01–11), QA reports & screenshots
 │   ├── screenshots/
-│   ├── TEST_REPORT.md
-│   ├── BUG_LIST.md
-│   └── DEFINITION_OF_DONE.md
-├── postman/                 # Postman API collection & environment files
-└── README.md
+│   ├── test_report.md
+│   ├── bug_list.md
+│   └── definition_of_done.md
+├── postman/                 # Postman API collection
+└── readme.md
 ```
 
 ---
@@ -87,9 +99,9 @@ ProcureShield_AI/
 ## Quick Start & Local Setup
 
 ### Prerequisites
-- **Java 17+** & **Maven 3.9+**
-- **Node.js 18+** & **npm**
-- **PostgreSQL 15+** (or **Docker Desktop**)
+- **Java 21** & **Maven 3.9+**
+- **Node.js 22+** & **npm**
+- **PostgreSQL 16** (local Docker or **Neon** hosted Postgres)
 - **Google Gemini API Key**
 
 ### 1. Configure Environment Variables
@@ -97,10 +109,14 @@ ProcureShield_AI/
 Create a `.env` file (or export these variables in your shell/deployment platform). **Never commit real credentials.**
 
 ```env
-# Database
+# Database (local PostgreSQL)
 SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/procureshield_db
 SPRING_DATASOURCE_USERNAME=procureshield_user
 SPRING_DATASOURCE_PASSWORD=<your-db-password>
+# Hosted Postgres (Neon target free tier): use the direct (non-pooler) URL with SSL for Flyway V1–V9:
+# SPRING_DATASOURCE_URL=jdbc:postgresql://<neon-direct-host>.neon.tech/neondb?sslmode=require
+# (Optional if runtime uses a pooled URL: set SPRING_FLYWAY_URL to the direct Neon URL)
+# Note: Render Free Postgres expires after 30 days (+14-day grace window); prefer Neon for persistent free hosting.
 
 # Security & Admin Bootstrap
 JWT_SECRET=<your-256-bit-hex-jwt-secret>
@@ -110,9 +126,9 @@ CORS_ALLOWED_ORIGINS=http://localhost:5173
 
 # AI Compliance (Gemini)
 GEMINI_API_KEY=<your-gemini-api-key>
-AI_MODEL=gemini-4-hydrogen
+AI_MODEL=gemini-2.5-flash
 
-# Cloudflare R2 (Optional — leave placeholder values to use local /tmp fallback)
+# Cloudflare R2 (Optional — placeholder local-dev-* values or blank credentials use ephemeral /tmp/procureshield-local-storage fallback)
 CLOUDFLARE_R2_ACCOUNT_ID=local-dev-account
 CLOUDFLARE_R2_ACCESS_KEY=local-dev-access-key
 CLOUDFLARE_R2_SECRET_KEY=local-dev-secret-key
@@ -155,11 +171,11 @@ The frontend runs at `http://localhost:5173` and the backend API runs at `http:/
 
 ## Testing & Code Coverage
 
-Run all **14 backend unit test suites** and generate the JaCoCo coverage report:
+Run all **14 backend unit test files** and generate/verify the JaCoCo coverage report:
 
 ```bash
 cd Backend
-mvn clean test jacoco:report
+mvn clean verify
 ```
 
 Open the generated HTML coverage report in your browser:
@@ -168,7 +184,7 @@ Open the generated HTML coverage report in your browser:
 Backend/target/site/jacoco/index.html
 ```
 
-For full test suite summaries, Postman results, and manual E2E checks, see [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
+For full test suite summaries, Postman results, and manual E2E checks, see [docs/test_report.md](docs/test_report.md).
 
 ---
 
@@ -178,21 +194,21 @@ For full test suite summaries, Postman results, and manual E2E checks, see [docs
 | :--- | :--- |
 | [docs/01_PROJECT_CONTEXT.md](docs/01_PROJECT_CONTEXT.md) | Project vision, scope, and business context |
 | [docs/02_REQUIREMENTS.md](docs/02_REQUIREMENTS.md) | Functional & non-functional requirements |
-| [docs/03_ARCHITECTURE.md](docs/03_ARCHITECTURE.md) | System architecture and component interactions |
-| [docs/04_DATABASE_SCHEMA.md](docs/04_DATABASE_SCHEMA.md) | Database schema and Flyway migrations (`V1`–`V9`) |
+| [docs/03_ARCHITECTURE.md](docs/03_ARCHITECTURE.md) | System architecture, security design, AI pipeline & component interactions |
+| [docs/04_DATABASE.md](docs/04_DATABASE.md) | Database schema and Flyway migrations (`V1`–`V9`) |
 | [docs/05_API_CONTRACT.md](docs/05_API_CONTRACT.md) | REST API endpoints, request/response contracts |
-| [docs/06_SECURITY_DESIGN.md](docs/06_SECURITY_DESIGN.md) | JWT, refresh rotation, lockout, rate limiting & RBAC |
-| [docs/07_AI_COMPLIANCE.md](docs/07_AI_COMPLIANCE.md) | Async AI SLA auditing, risk scoring & stuck audit reaper |
-| [docs/08_FRONTEND_DESIGN.md](docs/08_FRONTEND_DESIGN.md) | React UI architecture, routing & state management |
-| [docs/09_DEPLOYMENT.md](docs/09_DEPLOYMENT.md) | Docker, Render, Vercel & CI/CD deployment guide |
-| [docs/10_TESTING_STRATEGY.md](docs/10_TESTING_STRATEGY.md) | Unit, integration, API & E2E testing strategy |
+| [docs/06_UI_FLOW.md](docs/06_UI_FLOW.md) | Frontend UI flows, state transitions & component interactions |
+| [docs/07_TASKS.md](docs/07_TASKS.md) | Engineering task breakdown and milestone gates |
+| [docs/08_CODING_STANDARDS.md](docs/08_CODING_STANDARDS.md) | Coding standards, error contracts & LLM resilience rules |
+| [docs/09_TESTING.md](docs/09_TESTING.md) | Unit, integration, API & E2E testing strategy |
+| [docs/10_DEPLOYMENT.md](docs/10_DEPLOYMENT.md) | Docker, Render, Neon Postgres, Vercel & CI/CD deployment guide |
 | [docs/11_PROMPTS.md](docs/11_PROMPTS.md) | AI prompt templates and engineering log |
-| [docs/TEST_REPORT.md](docs/TEST_REPORT.md) | 14 unit test suites, JaCoCo coverage, Postman & E2E results |
-| [docs/BUG_LIST.md](docs/BUG_LIST.md) | Defect tracker and resolved fixes from git history |
-| [docs/DEFINITION_OF_DONE.md](docs/DEFINITION_OF_DONE.md) | ADF Section 9 Definition of Done verification checklist |
-| [Backend/README.md](Backend/README.md) | Backend Maven build, Flyway, Swagger & env vars |
+| [docs/test_report.md](docs/test_report.md) | 14 unit test files, JaCoCo coverage, Postman & E2E results |
+| [docs/bug_list.md](docs/bug_list.md) | Defect tracker, resolved fixes & PR 2 follow-up items |
+| [docs/definition_of_done.md](docs/definition_of_done.md) | ADF Section 9 Definition of Done verification checklist |
+| [Backend/readme.md](Backend/readme.md) | Backend Maven build, Flyway, Swagger & env vars |
 | [frontend/README.md](frontend/README.md) | Frontend Vite scripts, Oxlint/TypeScript & Vercel setup |
-| [postman/](postman/) | Postman API collection and test scripts |
+| [postman/ProcureShield_AI.postman_collection.json](postman/ProcureShield_AI.postman_collection.json) | Postman API collection |
 
 ---
 
@@ -226,7 +242,7 @@ For full test suite summaries, Postman results, and manual E2E checks, see [docs
 ![Swagger ](docs/screenshots/09-swagger.png)
 
 
-### 10. JaCoCo Code Coverage Report (14 Test Suites)
+### 10. JaCoCo Code Coverage Report (14 Test Files)
 ![JaCoCo Test Report](docs/screenshots/10-jacoco-test-report.png)
 
 ### 11. Docker Containers Running Locally
@@ -244,6 +260,8 @@ For full test suite summaries, Postman results, and manual E2E checks, see [docs
 - `fix/*`: Targeted bug fixes and hardening (e.g., `fix/checkout-and-wave2`, `fix/security-hardening`).
 
 ### Deployment
-- **Frontend (Vercel):** Automatically builds and deploys the `frontend/` Vite bundle on pushes to the configured production branch with `VITE_API_BASE_URL` pointing to the backend API.
-- **Backend & PostgreSQL (Render / Docker):** Spring Boot service containerized via Docker and deployed to Render with managed PostgreSQL and Flyway auto-migrations (`V1`–`V9`) on startup.
-- **CI/CD (GitHub Actions):** Automated build, lint, and test checks run on pull requests and pushes under `.github/workflows/`.
+- **Frontend (Vercel):** Automatically builds and deploys the `frontend/` Vite bundle to https://procureshield-ai-dx2p.vercel.app with `VITE_API_BASE_URL` pointing to `https://procureshield-ai-svd5.onrender.com/api/v1`.
+- **Backend (Render / Docker):** Spring Boot 3.3.0 service containerized via `Backend/Dockerfile` and deployed to https://procureshield-ai-svd5.onrender.com/api/v1 (Free Web Service spins down after inactivity and incurs a cold start on the next request).
+- **Database (Neon / PostgreSQL 16):** Target free hosted Postgres uses Neon's **direct** (non-pooler) URL with `?sslmode=require` so Flyway auto-migrations (`V1`–`V9`) apply cleanly on startup. *Caveat:* Render Free Postgres expires after 30 days (with a 14-day grace period before deletion).
+- **Object Storage (Cloudflare R2):** Uses ephemeral `/tmp/procureshield-local-storage` fallback when R2 credentials are unset or set to `local-dev-*` placeholders.
+- **CI/CD (GitHub Actions):** `.github/workflows/deploy.yml` runs `mvn clean verify` (`>= 80%` service line coverage check), `npm run lint` (Oxlint) + `npm run build` (`tsc -b && vite build`), and Docker build verification on `main`.
